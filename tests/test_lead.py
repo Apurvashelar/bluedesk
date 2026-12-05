@@ -4,6 +4,8 @@ import base64
 import json
 import os
 import unittest
+import urllib.error
+from io import BytesIO
 from unittest import mock
 
 os.environ["BLUEDESK_OFFLINE"] = "1"
@@ -11,7 +13,7 @@ os.environ.pop("GITHUB_TOKEN", None)
 os.environ.pop("GITHUB_REPO", None)
 os.environ.pop("EXPRESS_REPO", None)
 
-from bluedesk.lead import NAME, GREETING, Session, handle_text, load_express_package  # noqa: E402
+from bluedesk.lead import NAME, GREETING, ROOT, Session, handle_text, load_express_package  # noqa: E402
 from bluedesk.review import Review  # noqa: E402
 from bluedesk.phish import Phish  # noqa: E402
 from bluedesk.patch import Patch  # noqa: E402
@@ -19,6 +21,7 @@ from bluedesk.payment import build_request  # noqa: E402
 from bluedesk.offsec import OffSec  # noqa: E402
 from bluedesk.vuln import Vuln  # noqa: E402
 from bluedesk.github_pr import GitHubConfigError, config, express_repo  # noqa: E402
+from bluedesk.logic import reset_scan_limits  # noqa: E402
 
 
 class _JsonBody:
@@ -222,6 +225,130 @@ class LeadPathTest(unittest.TestCase):
         self.assertEqual(pull["base"], "main")
         self.assertEqual(pull["head"], "bluedesk/pin")
         self.assertEqual(pull["title"], "Pin chalk 5.6.1 to 5.6.0; Pin debug 4.4.2 to 4.4.1")
+
+    def test_yes_only_acts_immediately_after_the_check(self):
+        session = Session()
+        handle_text(session, "check fixture")
+        self.assertEqual(session.stage, "await_yes")
+        self.assertEqual(session.pin_target, "fixture")
+        text, _done = handle_text(session, "check email")
+        self.assertIn("Phish Agent", text)
+        self.assertEqual(session.stage, "idle")
+        self.assertIsNone(session.package)
+        self.assertEqual(session.pin_target, "")
+        with mock.patch("bluedesk.lead._patch.open_pr") as open_pr:
+            text, _done = handle_text(session, "yes")
+        open_pr.assert_not_called()
+        self.assertNotIn("GITHUB_TOKEN", text)
+
+        session = Session()
+        with mock.patch("bluedesk.lead.urllib.request.urlopen", side_effect=OSError("offline")):
+            handle_text(session, "check express")
+        self.assertEqual(session.pin_target, "express")
+        handle_text(session, "scan repo")
+        self.assertEqual(session.stage, "idle")
+        self.assertIsNone(session.package)
+        with mock.patch("bluedesk.lead._patch.open_pr") as open_pr:
+            text, _done = handle_text(session, "yes")
+        open_pr.assert_not_called()
+        self.assertNotIn("Patch Agent:", text)
+
+    def test_scan_accepts_consent_in_one_message_and_clears_pending(self):
+        reset_scan_limits()
+        session = Session()
+        try:
+            with mock.patch("bluedesk.logic._connect", return_value="tcp mocked"):
+                text, done = handle_text(
+                    session,
+                    "scan kyuto.apurvashelar.me I am authorized to test this target",
+                )
+            self.assertTrue(done)
+            self.assertIn("completed", text)
+            self.assertIn("Allowlisted connectivity check of kyuto.apurvashelar.me on ports", text)
+            self.assertNotIn("authorized to test", text.split("Allowlisted connectivity check of ", 1)[-1])
+            self.assertEqual(session.pending_scan, "")
+
+            session = Session()
+            _card, done = handle_text(session, "SCAN kyuto.apurvashelar.me")
+            self.assertFalse(done)
+            self.assertEqual(session.pending_scan, "kyuto.apurvashelar.me")
+            handle_text(session, "ping")
+            self.assertEqual(session.pending_scan, "")
+            text, _done = handle_text(session, "I am authorized to test this target")
+            self.assertNotIn("completed", text)
+            self.assertNotIn("Connectivity check only", text)
+        finally:
+            reset_scan_limits()
+
+    def test_existing_pr_is_reported_and_github_errors_do_not_raise(self):
+        os.environ["GITHUB_TOKEN"] = "test-token"
+        os.environ.pop("EXPRESS_REPO", None)
+        package = {"name": "express", "dependencies": {"debug": "4.4.2", "express": "5.3.0"}}
+        pr_url = "https://github.com/Apurvashelar/express/pull/9"
+
+        def urlopen(request, timeout=20):
+            path = request.full_url.split("api.github.com", 1)[-1]
+            if request.method == "GET" and path.endswith("/git/ref/heads/master"):
+                return _JsonBody({"object": {"sha": "abc123"}})
+            if request.method == "GET" and "/contents/package.json" in path:
+                encoded = base64.b64encode(json.dumps(package).encode()).decode()
+                return _JsonBody({"content": encoded, "sha": "filesha"})
+            if request.method == "POST" and path.endswith("/git/refs"):
+                return _JsonBody({"ref": "refs/heads/bluedesk/pin-debug"})
+            if request.method == "PUT":
+                raise urllib.error.HTTPError(
+                    request.full_url, 409, "Conflict", {}, BytesIO(b'{"message":"sha"}')
+                )
+            if request.method == "GET" and "/pulls?" in path:
+                return _JsonBody([{"html_url": pr_url, "number": 9}])
+            raise AssertionError(f"unexpected {request.method} {path}")
+
+        session = Session()
+        session.package = package
+        session.stage = "await_yes"
+        session.pin_target = "express"
+        try:
+            with mock.patch("bluedesk.github_pr.urllib.request.urlopen", side_effect=urlopen):
+                text, done = handle_text(session, "yes")
+            self.assertTrue(done)
+            self.assertIn(f"PR already open: {pr_url}", text)
+            self.assertEqual(session.stage, "idle")
+
+            def urlopen_down(request, timeout=20):
+                raise urllib.error.HTTPError(
+                    request.full_url, 500, "Oops", {}, BytesIO(b'{"message":"down"}')
+                )
+
+            session = Session()
+            session.package = package
+            session.stage = "await_yes"
+            session.pin_target = "express"
+            with mock.patch("bluedesk.github_pr.urllib.request.urlopen", side_effect=urlopen_down):
+                text, done = handle_text(session, "yes")
+            self.assertTrue(done)
+            self.assertIn("Patch Agent:", text)
+            self.assertIn("500", text)
+            self.assertNotIn("PR already open", text)
+        finally:
+            os.environ.pop("GITHUB_TOKEN", None)
+
+    def test_readme_demo_yes_follows_check_express_not_the_fixture(self):
+        readme = (ROOT / "README.md").read_text()
+        demo = readme.split("In ASI:One:", 1)[1].split("## ", 1)[0]
+        email = demo.index("`check email`")
+        repo = demo.index("`scan repo`")
+        express = demo.index("`check express`")
+        yes = demo.index("`yes`")
+        scan = demo.lower().index("i am authorized to test this target")
+        self.assertLess(email, repo)
+        self.assertLess(repo, express)
+        self.assertLess(express, yes)
+        self.assertLess(yes, scan)
+        numbered = [line for line in demo.splitlines() if line.lstrip()[:1].isdigit()]
+        self.assertTrue(numbered[0].startswith("1. `check email`"))
+        self.assertTrue(numbered[2].startswith("3. `check express`"))
+        self.assertTrue(numbered[3].startswith("4. `yes`"))
+        self.assertNotIn("`check fixture`", numbered[0])
 
     def test_deep_scan_price_is_not_a_verdict(self):
         request = build_request("fetch1example", "session")

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from bluedesk.github_pr import GitHubConfigError, open_pin_pr
+from bluedesk.github_pr import GitHubConfigError, GitHubError, open_pin_pr
 
 NAME = "Patch Agent"
 
@@ -21,5 +21,7 @@ class Patch:
         try:
             url = open_pin_pr(package_json, repo=repo, base=base, branch=branch)
         except GitHubConfigError as exc:
+            return f"{self.name}: {exc}"
+        except GitHubError as exc:
             return f"{self.name}: {exc}"
         return f"{self.name}: {url}"

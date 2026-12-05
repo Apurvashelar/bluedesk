@@ -10,6 +10,7 @@ import json
 import os
 import urllib.error
 import urllib.request
+from urllib.parse import quote
 
 from bluedesk.logic import plan_commits
 
@@ -79,8 +80,6 @@ def open_pin_pr(
     if not commits:
         raise GitHubError("Nothing to pin.")
     _ensure_branch(token, owner, name, base_sha, branch)
-    for message, tree in commits:
-        file_sha = _put_package(token, owner, name, message, tree, file_sha, branch)
     body = (
         "Patch Agent opened this from Vuln Agent's pins. Review Agent re-checked before the second commit.\n\n"
         + "\n".join(f"- {message}" for message, _ in commits)
@@ -88,6 +87,8 @@ def open_pin_pr(
         "and rotate tokens the bad release could have read."
     )
     try:
+        for message, tree in commits:
+            file_sha = _put_package(token, owner, name, message, tree, file_sha, branch)
         pull = _request(
             "POST",
             f"/repos/{owner}/{name}/pulls",
@@ -99,26 +100,37 @@ def open_pin_pr(
                 "body": body,
             },
         )
-    except GitHubError:
-        pulls = _request(
-            "GET",
-            f"/repos/{owner}/{name}/pulls?head={owner}:{branch}&state=open",
-            token,
-        )
-        if not pulls:
-            raise
-        pull = pulls[0]
-        _request(
-            "POST",
-            f"/repos/{owner}/{name}/issues/{pull['number']}/comments",
-            token,
-            {"body": body},
-        )
+    except GitHubError as exc:
+        if _conflict(exc):
+            url = _existing_pr_url(token, owner, name, branch)
+            if url:
+                return f"PR already open: {url}"
+        raise
     return pull["html_url"]
 
 
 def _pr_title(commits: list[tuple[str, dict]]) -> str:
     return "; ".join(message.split(" (", 1)[0] for message, _tree in commits)
+
+
+def _conflict(exc: GitHubError) -> bool:
+    text = str(exc)
+    return "-> 409" in text or "-> 422" in text
+
+
+def _existing_pr_url(token: str, owner: str, name: str, branch: str) -> str | None:
+    try:
+        head = quote(f"{owner}:{branch}", safe="")
+        pulls = _request(
+            "GET",
+            f"/repos/{owner}/{name}/pulls?head={head}&state=open",
+            token,
+        )
+    except GitHubError:
+        return None
+    if not isinstance(pulls, list) or not pulls:
+        return None
+    return pulls[0].get("html_url") or None
 
 
 def _ensure_branch(token: str, owner: str, name: str, sha: str, branch: str) -> None:

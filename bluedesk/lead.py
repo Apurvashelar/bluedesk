@@ -57,6 +57,37 @@ class Session:
 
 
 _sessions: dict[str, Session] = {}
+_SCAN_CONSENT = "i am authorized to test this target"
+
+
+def _other_command(lowered: str) -> bool:
+    if lowered in {"hi", "hello", "start", "help", "ping", "scan repo", "check repo", "yes"}:
+        return True
+    if "email" in lowered and "check" in lowered:
+        return True
+    if lowered in {"check express", "check express fixture"}:
+        return True
+    if "check" in lowered and ("fixture" in lowered or "package" in lowered):
+        return True
+    if lowered.startswith("deep scan"):
+        return True
+    if "http://" in lowered or "https://" in lowered:
+        return True
+    return False
+
+
+def _clear_pin(session: Session) -> None:
+    session.stage = "idle"
+    session.pin_target = ""
+    session.package = None
+
+
+def _scan_host(raw: str) -> str:
+    rest = raw.split(maxsplit=1)[1].strip() if " " in raw else ""
+    index = rest.lower().find(_SCAN_CONSENT)
+    if index != -1:
+        rest = rest[:index]
+    return rest.strip(" \t,;:-")
 
 
 def inprocess() -> bool:
@@ -95,6 +126,17 @@ def handle_text(session: Session, text: str) -> tuple[str, bool]:
             "Lead Agent: DEMO_INPROCESS=0, but Vuln Agent, Review Agent, Patch Agent, Phish Agent, and OffSec Agent "
             "are still functions in this process.\n"
         )
+    is_offsec = lowered.startswith("scan") and lowered not in {"scan repo"}
+    is_consent = (
+        bool(session.pending_scan)
+        and _SCAN_CONSENT in lowered
+        and not is_offsec
+        and not _other_command(lowered)
+    )
+    if not is_offsec and not is_consent:
+        session.pending_scan = ""
+    if lowered != "yes":
+        _clear_pin(session)
     if lowered in {"hi", "hello", "start", "help"}:
         return prefix + GREETING, False
     if lowered == "ping":
@@ -141,16 +183,15 @@ def handle_text(session: Session, text: str) -> tuple[str, bool]:
             pr_line = _patch.open_pr(session.package)
         session.stage = "idle"
         session.pin_target = ""
+        session.package = None
         trace = "\n".join(message for message, _tree in commits)
         return prefix + f"Lead Agent:\n{trace}\n{review_line}\n{pr_line}", True
     if lowered.startswith("deep scan"):
         return prefix + _phish.deep_scan_notice(), False
-    if lowered.startswith("scan") or session.pending_scan:
-        target = session.pending_scan
-        if lowered.startswith("scan"):
-            target = raw.split(maxsplit=1)[1] if " " in raw else ""
+    if is_offsec or is_consent:
+        target = _scan_host(raw) if is_offsec else session.pending_scan
+        if _SCAN_CONSENT not in lowered:
             session.pending_scan = target
-        if "i am authorized to test this target" not in lowered:
             return prefix + _offsec.card(target), False
         session.pending_scan = ""
         return prefix + _offsec.report(target, raw), True
