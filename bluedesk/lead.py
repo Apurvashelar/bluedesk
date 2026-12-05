@@ -37,7 +37,8 @@ EXPRESS_PACKAGE_URL = "https://raw.githubusercontent.com/Apurvashelar/express/ma
 REPO_FIXTURE = ROOT / "tests" / "fixtures" / "react-fe-exam" / ".vscode" / "tasks.json"
 EMAIL_FIXTURE = ROOT / "tests" / "fixtures" / "verify-account.eml"
 GREETING = (
-    "BlueDesk is a security desk of seven agents that checks emails, code, packages and websites for a small team.\n\n"
+    "BlueDesk is your on-demand AI security team: vulnerability management, threat intelligence, email security, "
+    "offensive testing, remediation and secure code review, in one chat.\n\n"
     "**What you can ask**\n"
     "- Phish Agent: paste a raw email or a link for a verdict. Example: `check email`\n"
     "- Phish Agent, paid: full investigation with threat intel (0.005 testnet FET). Example: `phish scan sample`\n"
@@ -49,6 +50,49 @@ GREETING = (
     "- Lead Agent: run every agent in one go. Example: `full audit Apurvashelar/kyuto-prod I am authorized to test this target`\n\n"
     "Send `pricing` for prices or `help` to see this menu again."
 )
+
+
+def converse(question: str, budget_s: float = 12.0) -> str:
+    """A grounded answer to a question that is not a task. '' when no model is available."""
+    import json as _json
+
+    key = os.environ.get("ASI_ONE_API_KEY", "").strip()
+    if not key or os.environ.get("BLUEDESK_OFFLINE", "").strip() == "1":
+        return ""
+    from bluedesk.specialists import _TRIBUNAL_FACTS
+
+    system = (
+        "You are BlueDesk Lead (@bluedesk-lead), the coordinator of BlueDesk, an on-demand AI security team built on "
+        "Fetch.ai. Answer the user's question in 3 to 6 short sentences of plain English, as a security lead would. "
+        "Use only the facts below. Never invent capabilities, compliance certifications, prices, customers or results; "
+        "if the facts do not cover it, say so plainly and say what BlueDesk can do instead. End with one line that "
+        "starts 'Try:' and gives one exact task message, for example 'Run a full security audit of Apurvashelar/kyuto-prod. "
+        "I am authorized to test this target' or 'Is it safe to open https://github.com/TommyMinion/DeFi-Market?'. "
+        "Never suggest 'help' or 'pricing' as the Try line.\n\nFACTS:\n"
+        + TEAM_OVERVIEW + "\n" + PRICING + "\n" + _TRIBUNAL_FACTS + "\n" + GREETING
+    )
+    body = _json.dumps({"model": os.environ.get("TRIBUNAL_MODEL", "asi1-mini"),
+                        "messages": [{"role": "system", "content": system}, {"role": "user", "content": question[:2000]}],
+                        "temperature": 0.2, "max_tokens": 450}).encode()
+    request = urllib.request.Request("https://api.asi1.ai/v1/chat/completions", data=body, method="POST",
+                                     headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(request, timeout=budget_s) as response:
+            content = _json.loads(response.read().decode("utf-8", "replace"))["choices"][0]["message"]["content"]
+        return f"**BlueDesk Lead**\n{content.strip()}" if isinstance(content, str) and content.strip() else ""
+    except Exception:
+        return ""
+
+
+def respond(session: "Session", text: str) -> tuple[str, bool]:
+    """handle_text, but a question that only reached the menu gets a grounded answer instead."""
+    reply, end = handle_text(session, text)
+    from bluedesk.specialists import strip_mentions
+
+    asked = strip_mentions(text).strip().lower()
+    if reply.endswith(GREETING) and asked not in {"", "hi", "hello", "start", "help", "menu"}:
+        return (converse(text) or reply), end
+    return reply, end
 
 
 chat_proto = Protocol(spec=chat_protocol_spec)
@@ -611,7 +655,7 @@ async def on_chat(ctx: Context, sender: str, msg: ChatMessage):
     import asyncio
 
     try:
-        reply, end = await asyncio.wait_for(asyncio.to_thread(handle_text, session, text), timeout=60)
+        reply, end = await asyncio.wait_for(asyncio.to_thread(respond, session, text), timeout=60)
     except asyncio.TimeoutError:
         reply, end = "Lead Agent: that took longer than 60 seconds. Try again in a minute.", True
     except Exception as exc:  # the chat must always get an answer

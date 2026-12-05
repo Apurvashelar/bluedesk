@@ -231,3 +231,13 @@ def test_leading_mentions_are_stripped():
     assert strip_mentions("@bluedesk-lead pricing") == "pricing"
     assert strip_mentions("@bluedesk-lead, @bluedesk-vuln: scan repo a/b") == "scan repo a/b"
     assert strip_mentions("email me at a@b.com") == "email me at a@b.com"
+
+
+def test_questions_fall_back_to_menu_offline(monkeypatch):
+    monkeypatch.setenv("BLUEDESK_OFFLINE", "1")
+    from bluedesk import lead, specialists as S
+
+    reply, _ = lead.respond(lead.Session(), "How does the Tribunal decide?")
+    assert reply.endswith(lead.GREETING)
+    review = next(s for s in S.SPECIALISTS if s.key == "review")
+    assert S.respond(review, "Do you post on GitHub?") == S.REVIEW_HELP

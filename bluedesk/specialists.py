@@ -273,6 +273,64 @@ def seed_for(base_seed: str, key: str) -> str:
     return f"{base_seed}:bluedesk-{key}"
 
 
+_PRICES = {
+    "vuln": "Public repository scans are free. Private repositories and continuous monitoring are listed at 0.02 testnet FET per scan.",
+    "phish": "The verdict is free. A deep investigation with threat-intel enrichment of every link costs 0.005 testnet FET (about half a US cent) through BlueDesk Lead.",
+    "intel": "A single lookup is free. Bulk enrichment is listed at 0.001 testnet FET per indicator.",
+    "patch": "A remediation pull request with an independent review is listed at 0.01 testnet FET and is free during judging.",
+    "review": "A reviewed fix pull request is listed at 0.01 testnet FET and is free during judging.",
+}
+_TRIBUNAL_FACTS = (
+    "After the deterministic analysis, a Tribunal of three ASI:One sub-agents checks the verdict: an Advocate and a "
+    "Devil's Advocate argue in parallel and a Judge rules UPHELD, DOWNGRADED or ESCALATED with a confidence score. "
+    "Code lets the Judge move a verdict by one level at most, and known-bad evidence can never be argued down. "
+    "It runs on Vuln, Phish and Review verdicts."
+)
+
+
+def converse(spec: Specialist, question: str, budget_s: float = 12.0) -> str:
+    """Answer a question about this agent from its own facts with ASI:One. '' when no model is available."""
+    import json
+    import os
+    import urllib.request
+
+    key = os.environ.get("ASI_ONE_API_KEY", "").strip()
+    if not key or os.environ.get("BLUEDESK_OFFLINE", "").strip() == "1":
+        return ""
+    help_text = {"vuln": VULN_HELP, "phish": PHISH_HELP, "intel": INTEL_HELP, "patch": PATCH_HELP, "review": REVIEW_HELP}.get(spec.key, "")
+    facts = "\n".join([spec.description, help_text, _PRICES.get(spec.key, ""),
+                        _TRIBUNAL_FACTS if spec.key in {"vuln", "phish", "review"} else "",
+                        "Other BlueDesk agents: Lead (orchestrates a full audit), Vuln, Phish, Threat Intel, OffSec "
+                        "(passive web baseline, paid ARTEX pentest at 0.1 testnet FET), Patch, Review."])
+    system = (
+        f"You are {spec.name} (@{spec.handle}), a specialist on BlueDesk, an on-demand AI security team built on Fetch.ai. "
+        "Answer the user's question in 3 to 6 short sentences of plain English, as a senior security engineer would. "
+        "Use only the facts below. Never invent capabilities, prices, results or integrations; if the facts do not "
+        "cover the question, say so plainly. End with one line that starts 'Try:' and gives an exact message the user "
+        "can send to get real work done, taken from the Example in the facts. Never suggest 'help'.\n\nFACTS:\n" + facts
+    )
+    body = json.dumps({"model": os.environ.get("TRIBUNAL_MODEL", "asi1-mini"),
+                       "messages": [{"role": "system", "content": system}, {"role": "user", "content": question[:2000]}],
+                       "temperature": 0.2, "max_tokens": 400}).encode()
+    request = urllib.request.Request("https://api.asi1.ai/v1/chat/completions", data=body, method="POST",
+                                     headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(request, timeout=budget_s) as response:
+            content = json.loads(response.read().decode("utf-8", "replace"))["choices"][0]["message"]["content"]
+        return f"**{spec.name}**\n{content.strip()}" if isinstance(content, str) and content.strip() else ""
+    except Exception:
+        return ""
+
+
+def respond(spec: Specialist, text: str) -> str:
+    """The specialist's answer; a question that is not a task gets a grounded reply instead of the help card."""
+    reply = spec.answer(text)
+    helps = {VULN_HELP, PHISH_HELP, INTEL_HELP, PATCH_HELP, REVIEW_HELP}
+    if reply in helps and (text or "").strip().lower() not in {"", "hi", "hello", "help", "start"}:
+        return converse(spec, text) or reply
+    return reply
+
+
 def build(base_seed: str) -> list[tuple[Specialist, Agent, str]]:
     """One chat agent per specialist. Returns (spec, agent, seed)."""
     built = []
@@ -292,7 +350,7 @@ def _bind(proto: Protocol, spec: Specialist) -> None:
         await ctx.send(sender, ChatAcknowledgement(timestamp=datetime.now(timezone.utc), acknowledged_msg_id=msg.msg_id))
         text = " ".join(item.text for item in msg.content if getattr(item, "type", None) == "text")
         try:
-            reply = await asyncio.wait_for(asyncio.to_thread(spec.answer, strip_mentions(text)), timeout=60)
+            reply = await asyncio.wait_for(asyncio.to_thread(respond, spec, strip_mentions(text)), timeout=60)
         except Exception as exc:  # the chat must always get an answer
             ctx.logger.error(f"{spec.name} failed: {type(exc).__name__}")
             reply = f"{spec.name}: something failed while handling that. Send 'help' for examples."

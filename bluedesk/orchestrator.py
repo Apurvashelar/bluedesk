@@ -131,7 +131,7 @@ def _step_patch(state: AuditState) -> str:
                 "Quarantine it. Do not clone, open or install it."
             )
         state.lines["patch"] = "nothing to pin"
-        return "**Patch Agent: no pull request.** There are no malicious or vulnerable pins to fix."
+        return _clean_patch_report(state)
     if not state.owner:
         state.lines["patch"] = "no repo"
         return "**Patch Agent: no pull request.** We could not tell which GitHub repository to patch."
@@ -148,6 +148,44 @@ def _step_patch(state: AuditState) -> str:
     state.pr_url = str(getattr(result, "url", "") or "")
     state.lines["patch"] = state.pr_url or "PR not opened"
     return str(getattr(result, "message", "Patch Agent: no result."))
+
+
+def _clean_patch_report(state: AuditState) -> str:
+    """No fix is needed: say what was checked and what keeps the repository safe."""
+    report = state.report
+    packages = list(getattr(report, "packages", []) or [])
+    files = int(getattr(report, "files_scanned", 0) or 0)
+    slug = f"{state.owner}/{state.repo}" if state.owner else state.target
+    ranged = [p for p in packages if str(p.get("spec", "")).startswith(("^", "~", ">", "*")) or p.get("spec") in {"latest", "x"}]
+    source = "OSV.dev" if any(p.get("osv") == "checked" for p in packages) else "the BlueDesk advisory table"
+    lines = [f"**Patch Agent: no fix needed** for `{slug}`."]
+    if packages:
+        lines.append(
+            f"I checked {len(packages)} npm dependencies in {files} files against {source} and the list of "
+            "known-hijacked releases. None is malicious or has a known vulnerability, so there is nothing to pin."
+        )
+    else:
+        lines.append(
+            f"I scanned {files} files and found no npm manifest with dependencies to pin. "
+            "There is no dependency fix to open."
+        )
+    lines += ["", "**Keep it that way**"]
+    steps = []
+    if ranged:
+        names = ", ".join(f"`{p.get('name')}` ({p.get('spec')})" for p in ranged[:4])
+        steps.append(
+            f"{len(ranged)} dependencies use version ranges, for example {names}. A hijacked release inside a range "
+            "installs on the next fresh build. Commit the lockfile and install with `npm ci`."
+        )
+    else:
+        steps.append("Commit the lockfile and install with `npm ci`, so a new release never enters a build unreviewed.")
+    steps += [
+        "Turn on Dependabot alerts so a new advisory against these versions reaches you the same day.",
+        "Run `npm audit signatures` in CI to reject packages without registry signatures.",
+        "Send me the repository again after the next dependency change, or ask Lead for a full audit.",
+    ]
+    lines += [f"{i}. {step}" for i, step in enumerate(steps, 1)]
+    return "\n".join(lines)
 
 
 def _step_review(state: AuditState) -> str:
