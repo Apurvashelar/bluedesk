@@ -3,7 +3,7 @@
 ![tag:innovationlab](https://img.shields.io/badge/innovationlab-3D8BD3)
 ![tag:hackathon](https://img.shields.io/badge/hackathon-5F43F1)
 
-A pay-per-use security team you talk to in one chat. Seven Fetch.ai agents vet GitHub repos for malware, triage phishing email for half a cent, enrich indicators against ten threat-intel sources, grade a live site, then open and review the fix PR.
+An on-demand AI security team built on Fetch.ai. Seven agents cover vulnerability management, threat intelligence, email security, offensive testing, remediation and secure code review. Ask Lead for a full audit and it runs the whole team from one chat, or hire any specialist directly. Paid services settle on the Payment Protocol.
 
 Built at the SJSU Fetch-a-thon 2026 for the Best Use of Fetch.ai track.
 
@@ -17,7 +17,7 @@ Built at the SJSU Fetch-a-thon 2026 for the Best Use of Fetch.ai track.
 
 ## Agents
 
-There are seven roles behind two registered uAgents agents: Lead (hosted on Render) and the OffSec worker (mailbox agent next to ARTEX). The five specialists run in Lead's process as skill modules under `bluedesk/skills/`.
+Seven registered Agentverse agents. Lead and the five specialists (Vuln, Phish, Threat Intel, Patch, Review) run in one uAgents Bureau on Render, each with its own address and chat protocol (`bluedesk/specialists.py`). The OffSec worker is a mailbox agent next to ARTEX. Lead also calls each specialist's skill module under `bluedesk/skills/` to run the full audit.
 
 | Agent | Skill | Built after |
 |---|---|---|

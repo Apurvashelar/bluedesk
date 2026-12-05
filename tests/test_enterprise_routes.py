@@ -195,3 +195,31 @@ class ArtexTargetGateTest(unittest.TestCase):
 
         with mock.patch.object(logic, "_bearer", side_effect=RuntimeError("down")):
             self.assertEqual(logic.artex_approve_targets("1"), [])
+
+
+def test_natural_language_starter_prompts_route(monkeypatch):
+    monkeypatch.setenv("BLUEDESK_OFFLINE", "1")
+    monkeypatch.setenv("TRIBUNAL", "0")
+    from bluedesk import lead
+    from bluedesk.orchestrator import audit_target
+
+    assert audit_target(lead.STARTER_PROMPTS[0]) == ("Apurvashelar/kyuto-prod", True)
+    assert len(lead.STARTER_PROMPTS) <= 5 and len(lead.AGENTVERSE_DESCRIPTION) <= 300
+    session = lead.Session()
+    reply, _ = lead._route_enterprise(session, lead.STARTER_PROMPTS[2], lead.STARTER_PROMPTS[2].lower())
+    assert "Phish Agent" in reply
+    reply, _ = lead._route_enterprise(session, lead.STARTER_PROMPTS[3], lead.STARTER_PROMPTS[3].lower())
+    assert "185[.]220[.]101[.]1" in reply
+    reply, _ = lead._route_enterprise(session, lead.STARTER_PROMPTS[4], lead.STARTER_PROMPTS[4].lower())
+    assert "Vulnerability management" in reply and "pricing" in reply.lower()
+
+
+def test_specialist_prompts_parse():
+    from bluedesk import specialists as S
+
+    assert S._PR_PHRASE.search("Security-review pull request #1 on Apurvashelar/kyuto-prod").groups() == (
+        "1", "Apurvashelar", "kyuto-prod")
+    assert S.extract_iocs("Is the debug@4.4.2 package in our lockfile compromised?") == ["debug@4.4.2"]
+    assert S.phish_sample("Our CEO emailed a gift card request")
+    for spec in S.SPECIALISTS:
+        assert 1 <= len(spec.prompts) <= 5 and len(spec.description) <= 300

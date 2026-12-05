@@ -322,7 +322,11 @@ def _route_enterprise(session: Session, raw: str, lowered: str) -> tuple[str, bo
 
     if lowered in {"pricing", "price", "prices", "plans", "plan"}:
         return PRICING, True
-    if lowered.startswith("full audit") or lowered.startswith("audit "):
+    if any(word in lowered for word in ("what does it cost", "pricing", "what do you cover", "your security team cover")):
+        return TEAM_OVERVIEW + "\n\n" + PRICING, True
+    natural_audit = "audit" in lowered and "\n" not in raw and audit_target(raw)[0] and not lowered.startswith(
+        ("scan", "check repo", "intel", "deep scan"))
+    if lowered.startswith("full audit") or lowered.startswith("audit ") or natural_audit:
         target, consent = audit_target(raw)
         if not target:
             return "Lead Agent: name a repository. Send `full audit <github repo> I am authorized to test this target`.", False
@@ -354,10 +358,34 @@ def _route_enterprise(session: Session, raw: str, lowered: str) -> tuple[str, bo
     # A pasted email is an email even if it links to GitHub (footer, or a GitHub-impersonation phish).
     if "\n" in raw and looks_like_email(raw):
         return panel.phish(raw) + _PHISH_UPSELL, True
+    from bluedesk.specialists import extract_iocs, phish_sample
+
+    if "email" in lowered and any(w in lowered for w in ("reported", "investigate", "triage", "suspicious", "received")):
+        sample = phish_sample(raw)
+        if sample:
+            return panel.phish(sample) + _PHISH_UPSELL, True
     target = _github_target(raw)
     if target:
         return panel.repo(target), True
+    if " " in raw and any(w in lowered for w in ("enrich", "block", "indicator", "logs", "logged", "clicked", "lockfile", "ioc")):
+        if extract_iocs(raw):
+            from bluedesk.specialists import _intel as intel_answer
+
+            return intel_answer(raw), True
     return None
+
+
+TEAM_OVERVIEW = (
+    "**BlueDesk: your on-demand AI security team**\n"
+    "- **Vulnerability management** (Vuln Agent): audits repositories for malware, compromised dependencies, leaked secrets and job-interview lures.\n"
+    "- **Email security** (Phish Agent): triages reported phishing, impersonation and business email compromise.\n"
+    "- **Threat intelligence** (Threat Intel Agent): enriches IPs, domains, URLs, hashes and packages across ten sources.\n"
+    "- **Offensive testing** (OffSec Agent): passive web baseline, plus an autonomous ARTEX pentest on authorized hosts.\n"
+    "- **Remediation** (Patch Agent): opens the fix pull request with exact pins and advisories.\n"
+    "- **Secure code review** (Review Agent): reviews the fix and posts it on GitHub.\n"
+    "A three-agent Tribunal (Advocate, Devil's Advocate, Judge) checks every high-stakes verdict. "
+    "Lead runs all of them in one request: `Run a full security audit of <owner/repo>. I am authorized to test this target`."
+)
 
 
 PRICING = (
@@ -435,18 +463,18 @@ def build_agent() -> Agent:
 
 AGENTVERSE_NAME = "BlueDesk"
 AGENTVERSE_DESCRIPTION = (
-    "Pay-per-use security desk: 7 agents in one chat. Vets GitHub repos for malware and fake job-test lures, "
-    "triages phishing email for half a cent, enriches IOCs on VirusTotal/OTX/abuse.ch, grades your site, "
-    "then opens and reviews the fix PR."
+    "Your on-demand AI security team. Seven agents cover vulnerability management, threat intelligence, "
+    "email security, offensive testing, remediation and secure code review. Hire one specialist or run a "
+    "full audit from one chat, and pay per task."
 )
 
 
 STARTER_PROMPTS = [
-    "help",
-    "full audit Apurvashelar/kyuto-prod I am authorized to test this target",
-    "check email",
-    "pricing",
-    "is https://github.com/TommyMinion/DeFi-Market safe to open?",
+    "Run a full security audit of Apurvashelar/kyuto-prod. I am authorized to test this target",
+    "A candidate sent us this take-home assessment. Is it safe for our engineers to open? https://github.com/TommyMinion/DeFi-Market",
+    "Investigate the 'password expires today' email our finance team reported as suspicious",
+    "Our WAF logged repeated login attempts from 185.220.101.1. Enrich it and tell me whether to block it.",
+    "What does your security team cover, and what does it cost?",
 ]
 
 

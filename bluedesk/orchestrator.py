@@ -256,7 +256,14 @@ def audit_target(raw: str) -> tuple[str, bool]:
     index = rest.lower().find(CONSENT)
     if index != -1:
         rest = rest[:index]
-    return rest.strip(" \t,;:-"), consent
+    rest = rest.strip(" \t,;:-.")
+    if " " in rest:
+        # Plain-language request ("Run a full security audit of owner/repo."): take the repository reference.
+        import re
+
+        match = re.search(r"(?:https?://)?(?:www\.)?github\.com/[\w.-]+/[\w.-]+|\b[\w-]+/[\w.-]+\b", rest)
+        rest = match.group(0).rstrip(".") if match else ""
+    return rest, consent
 
 
 def phish_paid_report(raw_email: str) -> str:

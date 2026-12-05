@@ -7,7 +7,9 @@
 
 # BlueDesk Lead Agent
 
-BlueDesk is a pay-per-use security team for small companies that can't afford Proofpoint, Material Security, or a SOC. Send Lead Agent one chat message. It routes the work across seven specialist agents, and each one reports back in the chat.
+BlueDesk is an on-demand AI security team. Seven agents cover vulnerability management, threat intelligence, email security, offensive testing, remediation and secure code review: the work a security team does, for companies that can't staff one. Ask Lead Agent for a full audit and it runs the whole team, or hire any specialist directly.
+
+**Try:** `Run a full security audit of Apurvashelar/kyuto-prod. I am authorized to test this target`
 
 | Agent | What it does | Modeled on |
 |---|---|---|

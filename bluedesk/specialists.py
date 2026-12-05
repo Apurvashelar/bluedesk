@@ -30,6 +30,42 @@ ROOT = Path(__file__).resolve().parents[1]
 AVATAR = "https://raw.githubusercontent.com/Apurvashelar/bluedesk/main/assets/avatars/{}.jpg"
 _REPO_REF = re.compile(r"(?:https?://)?(?:www\.)?github\.com/[\w.-]+/[\w.-]+|\b[\w.-]+/[\w.-]+\b")
 _PR_REF = re.compile(r"github\.com/([\w.-]+)/([\w.-]+)/pull/(\d+)|\b([\w.-]+)/([\w.-]+)#(\d+)\b")
+_PR_PHRASE = re.compile(r"(?:pull request|PR)\s*#?(\d+)\s+(?:on|in|of|for)\s+(?:https?://github\.com/)?([\w.-]+)/([\w.-]+)", re.I)
+_PHISH_SAMPLES = (
+    (("docusign", "vendor agreement", "invoice", "html attachment"), "docusign_html_attachment.eml"),
+    (("ceo", "gift card", "wire transfer", "executive"), "ceo_giftcard_bec.eml"),
+    (("newsletter", "legitimate", "marketing"), "clean_newsletter.eml"),
+    (("microsoft", "m365", "office 365", "password", "reported", "suspicious", "sample", "check email"), "m365_credential_harvest.eml"),
+)
+
+
+def extract_iocs(text: str, limit: int = 3) -> list[str]:
+    """Indicators named in a sentence: URLs, IPs, hashes, domains, npm/PyPI versions. Order kept, deduped."""
+    from bluedesk.skills.intel_sources import classify_ioc
+
+    found: list[str] = []
+    for token in (text or "").split():
+        token = token.strip(".,;:!?()<>\"'`[]{}")
+        if not token or "/" in token and not token.lower().startswith(("http", "hxxp")):
+            continue
+        kind, normalized = classify_ioc(token)
+        if kind in {"unknown", "email"} or normalized in found:
+            continue
+        found.append(normalized)
+        if len(found) >= limit:
+            break
+    return found
+
+
+def phish_sample(text: str) -> str:
+    """A named sample email for a plain-language request, or '' when the text names none."""
+    lowered = (text or "").lower()
+    for words, name in _PHISH_SAMPLES:
+        if any(word in lowered for word in words):
+            path = ROOT / "tests" / "fixtures" / "phish" / name
+            if path.exists():
+                return path.read_text()
+    return ""
 
 
 @dataclass
@@ -73,32 +109,35 @@ def _vuln(text: str) -> str:
 
 def _phish(text: str) -> str:
     from bluedesk import panel
-    from bluedesk.lead import EMAIL_FIXTURE
+    from bluedesk.skills.phish_analysis import looks_like_email
 
     raw = text.strip()
-    if raw.lower() in {"", "hi", "hello", "help", "start"}:
-        return PHISH_HELP
-    if raw.lower() in {"check email", "sample"}:
-        raw = EMAIL_FIXTURE.read_text()
     for prefix in ("analyze email", "phish"):
         if raw.lower().startswith(prefix):
             raw = raw[len(prefix):].strip()
+    if raw.lower() in {"", "hi", "hello", "help", "start"}:
+        return PHISH_HELP
+    if not ("\n" in raw and looks_like_email(raw)) and "http" not in raw.lower():
+        sample = phish_sample(raw)
+        if not sample:
+            return PHISH_HELP
+        raw = sample
     return panel.phish(raw) + (
-        "\nFor VirusTotal / Safe Browsing / abuse.ch enrichment of every link, ask BlueDesk Lead: "
+        "\nFor VirusTotal, Google Safe Browsing and abuse.ch enrichment of every link, ask BlueDesk Lead: "
         "'phish scan <email>' (0.005 testnet FET)."
     )
 
 
 def _intel(text: str) -> str:
-    from bluedesk.lead import _intel as intel
+    from bluedesk.skills.intel_sources import enrich_one, format_intel
 
-    raw = text.strip()
-    for prefix in ("threat intel", "intel", "lookup", "check"):
-        if raw.lower().startswith(prefix + " "):
-            raw = raw[len(prefix):].strip()
+    raw = (text or "").strip()
     if raw.lower() in {"", "hi", "hello", "help", "start"}:
         return INTEL_HELP
-    return intel.lookup(raw)
+    iocs = extract_iocs(raw)
+    if not iocs:
+        return INTEL_HELP
+    return "\n\n".join(format_intel(enrich_one(ioc, budget_s=10.0)) for ioc in iocs)
 
 
 def _patch(text: str) -> str:
@@ -118,73 +157,106 @@ def _review(text: str) -> str:
     from bluedesk import panel
     from bluedesk.review import Review
 
+    phrase = _PR_PHRASE.search(text or "")
     match = _PR_REF.search(text or "")
-    if not match:
+    if phrase:
+        number, owner, repo = phrase.group(1), phrase.group(2), phrase.group(3)
+    elif match:
+        owner, repo, number = (match.group(1), match.group(2), match.group(3)) if match.group(1) else (
+            match.group(4), match.group(5), match.group(6))
+    else:
         return REVIEW_HELP
-    owner, repo, number = (match.group(1), match.group(2), match.group(3)) if match.group(1) else (
-        match.group(4), match.group(5), match.group(6))
     return panel.review(Review().review_pr(f"{owner}/{repo}", int(number), post=True), int(number))
 
 
 VULN_HELP = (
-    "**Vuln Agent (BlueDesk)**\nSend a GitHub repo and I read it read-only, never cloned or run. "
-    "I flag malware, fake job-interview lures, leaked secrets and hijacked npm pins.\n"
-    "Try: `https://github.com/TommyMinion/DeFi-Market` or `Apurvashelar/kyuto-prod`."
+    "**BlueDesk Vuln Agent: vulnerability and supply-chain management**\n"
+    "Send a GitHub repository. I read it without cloning or running it. I report malware, fake job-interview "
+    "lures, leaked secrets and compromised or vulnerable dependencies, with file and line evidence.\n"
+    "Example: `Vet this take-home assessment before our engineers open it: https://github.com/TommyMinion/DeFi-Market`"
 )
 PHISH_HELP = (
-    "**Phish Agent (BlueDesk)**\nPaste a raw email (headers and body), HTML, text or a link. "
-    "I return a verdict with header forensics, lookalike domains, links, attachments and lure analysis.\n"
-    "Try: `check email` for a sample."
+    "**BlueDesk Phish Agent: email security**\n"
+    "Paste a reported email with its headers, or a suspicious link. I check sender authentication, impersonation, "
+    "links, attachments and social-engineering language, and I tell you what to do next.\n"
+    "Example: `Investigate the 'password expires today' email our finance team reported`"
 )
 INTEL_HELP = (
-    "**Threat Intel Agent (BlueDesk)**\nSend one indicator: a URL, domain, IP, file hash or npm `pkg@version`. "
-    "I check VirusTotal, Google Safe Browsing, AbuseIPDB, OTX, URLhaus, ThreatFox, MalwareBazaar, OSV and RDAP.\n"
-    "Try: `debug@4.4.2` or `185.220.101.1`."
+    "**BlueDesk Threat Intel Agent: threat intelligence**\n"
+    "Send an indicator from your logs: an IP, domain, URL, file hash or package version. I query ten intelligence "
+    "sources at once and give one verdict with the evidence.\n"
+    "Example: `Our WAF logged repeated login attempts from 185.220.101.1. Should we block it?`"
 )
 PATCH_HELP = (
-    "**Patch Agent (BlueDesk)**\nSend a GitHub repo. I find hijacked or vulnerable npm pins and open a "
-    "Dependabot-style fix PR on repos connected to BlueDesk.\nTry: `fix Apurvashelar/kyuto-prod`."
+    "**BlueDesk Patch Agent: remediation**\n"
+    "Send a GitHub repository. I find compromised or vulnerable dependencies and open a remediation pull request "
+    "with advisories and an aftercare checklist.\n"
+    "Example: `Open a remediation PR for the compromised npm dependencies in Apurvashelar/kyuto-prod`"
 )
 REVIEW_HELP = (
-    "**Review Agent (BlueDesk)**\nSend a pull request. I review the real diff, post my checklist on GitHub, "
-    "and a three-agent Tribunal checks my verdict.\nTry: `review https://github.com/Apurvashelar/kyuto-prod/pull/1`."
+    "**BlueDesk Review Agent: secure code review**\n"
+    "Send a pull request. I review the actual diff against a security checklist, post the review on GitHub, "
+    "and a three-agent Tribunal checks my verdict.\n"
+    "Example: `Security-review pull request #1 on Apurvashelar/kyuto-prod before we merge it`"
 )
 
 SPECIALISTS: list[Specialist] = [
     Specialist(
         "vuln", "BlueDesk Vuln Agent", "bluedesk-vuln",
-        "Reads a GitHub repo read-only and flags malware, North Korean fake job-interview lures, leaked secrets "
-        "and hijacked npm pins, with file:line evidence. Rules after GuardDog, Socket.dev, YARA and gitleaks.",
-        ["help", "https://github.com/TommyMinion/DeFi-Market", "Apurvashelar/kyuto-prod"],
-        ["security", "malware", "supply-chain", "npm", "github"], _vuln,
+        "Vulnerability and supply-chain management for your code. Audits GitHub repositories for malware, "
+        "compromised dependencies, leaked secrets and developer-targeted lures, with evidence and fixes. "
+        "Part of the BlueDesk AI security team.",
+        [
+            "A candidate sent us this take-home assessment. Vet it before our engineers open it: https://github.com/TommyMinion/DeFi-Market",
+            "Audit the software supply chain of our production API: https://github.com/Apurvashelar/kyuto-prod",
+            "Check our Express fork for compromised dependencies before the release: https://github.com/Apurvashelar/express",
+        ],
+        ["security", "vulnerability-management", "supply-chain", "malware", "devsecops"], _vuln,
     ),
     Specialist(
         "phish", "BlueDesk Phish Agent", "bluedesk-phish",
-        "Paste a raw email or link and get a phishing verdict: SPF/DKIM/DMARC, lookalike domains, link and "
-        "attachment analysis, lure scoring and MITRE T1566 mapping. A three-agent Tribunal checks each verdict.",
-        ["help", "check email"],
-        ["security", "phishing", "email"], _phish,
+        "Email security analyst on demand. Triages reported emails for phishing, impersonation, business email "
+        "compromise and malicious attachments, then tells your team exactly what to do. Part of the BlueDesk "
+        "AI security team.",
+        [
+            "Investigate the 'password expires today' email our finance team reported as suspicious",
+            "Our AP team received a DocuSign vendor agreement with an HTML attachment. Is it safe to open?",
+            "Our CEO supposedly emailed a request to buy gift cards for clients. Triage it.",
+        ],
+        ["security", "email-security", "phishing", "bec", "soc"], _phish,
     ),
     Specialist(
         "intel", "BlueDesk Threat Intel Agent", "bluedesk-intel",
-        "One indicator in, one verdict out. Checks URLs, domains, IPs, hashes and npm versions against VirusTotal, "
-        "Safe Browsing, AbuseIPDB, OTX, URLhaus, ThreatFox, MalwareBazaar, OSV and RDAP at once.",
-        ["help", "debug@4.4.2", "185.220.101.1"],
-        ["security", "threat-intel", "ioc"], _intel,
+        "Threat intelligence analyst on demand. Enriches IPs, domains, URLs, file hashes and package versions "
+        "across ten intelligence sources and returns one evidence-backed verdict. Part of the BlueDesk AI "
+        "security team.",
+        [
+            "Our WAF logged repeated login attempts from 185.220.101.1. Enrich it and tell me whether to block it.",
+            "Is the debug@4.4.2 package in our lockfile compromised?",
+            "paypa1.com showed up in our mail gateway logs. What do we know about it?",
+            "An employee clicked http://testsafebrowsing.appspot.com/s/phishing.html. How bad is it?",
+        ],
+        ["security", "threat-intelligence", "ioc", "soc"], _intel,
     ),
     Specialist(
         "patch", "BlueDesk Patch Agent", "bluedesk-patch",
-        "Finds hijacked or vulnerable npm pins in a GitHub repo and opens a Dependabot-style fix PR with "
-        "advisories and an aftercare checklist. Writes only to repos connected to BlueDesk.",
-        ["help", "fix Apurvashelar/kyuto-prod"],
-        ["security", "remediation", "npm", "github"], _patch,
+        "Remediation engineer on demand. Turns dependency findings into a ready-to-merge pull request with "
+        "exact pins, advisories and an aftercare checklist. Part of the BlueDesk AI security team.",
+        [
+            "Open a remediation PR for the compromised npm dependencies in Apurvashelar/kyuto-prod",
+            "Plan the dependency fix for Apurvashelar/express before our next release",
+        ],
+        ["security", "remediation", "devsecops", "dependencies"], _patch,
     ),
     Specialist(
         "review", "BlueDesk Review Agent", "bluedesk-review",
-        "Reviews a real pull request diff: manifest-only change, malicious versions gone, no git or tarball deps, "
-        "exact pins. Posts the checklist on GitHub; a three-agent Tribunal checks the verdict.",
-        ["help", "review https://github.com/Apurvashelar/kyuto-prod/pull/1"],
-        ["security", "code-review", "github"], _review,
+        "Secure code reviewer on demand. Reviews pull requests against a security checklist, posts the review "
+        "on GitHub, and has a three-agent Tribunal verify every verdict. Part of the BlueDesk AI security team.",
+        [
+            "Security-review pull request #1 on Apurvashelar/kyuto-prod before we merge it",
+            "Is https://github.com/Apurvashelar/kyuto-prod/pull/1 safe to merge?",
+        ],
+        ["security", "code-review", "devsecops"], _review,
     ),
 ]
 
