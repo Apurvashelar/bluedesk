@@ -608,6 +608,12 @@ def main() -> None:
     register(agent)
     register_paid_services()
     set_agent_wallet(agent.wallet)
+    endpoint = agent_endpoint()
+    team = []
+    if endpoint and os.environ.get("BLUEDESK_BUREAU", "1") != "0":
+        from bluedesk import specialists
+
+        team = specialists.build(agent_seed())
 
     @agent.on_event("startup")
     async def _agentverse(ctx: Context):
@@ -615,11 +621,30 @@ def main() -> None:
 
         try:
             if await asyncio.to_thread(register_with_agentverse):
-                ctx.logger.info(f"Registered {AGENTVERSE_NAME} on Agentverse at {agent_endpoint()}")
+                ctx.logger.info(f"Registered {AGENTVERSE_NAME} on Agentverse at {endpoint}")
         except Exception as exc:  # registration must never stop the agent
             ctx.logger.error(f"Agentverse registration failed: {exc}")
+        if team:
+            from bluedesk import specialists
 
-    agent.run()
+            for spec, member, seed in team:
+                try:
+                    if await asyncio.to_thread(specialists.register_profile, spec, seed, endpoint):
+                        ctx.logger.info(f"Registered {spec.name} ({member.address}) as @{spec.handle}")
+                except Exception as exc:
+                    ctx.logger.error(f"Agentverse registration failed for {spec.name}: {exc}")
+
+    if not team:
+        agent.run()
+        return
+    from uagents import Bureau
+
+    port = int(os.environ.get("PORT") or os.environ.get("BLUEDESK_PORT", "8091"))
+    bureau = Bureau(port=port, endpoint=[endpoint])
+    bureau.add(agent)
+    for _spec, member, _seed in team:
+        bureau.add(member)
+    bureau.run()
 
 
 if __name__ == "__main__":
