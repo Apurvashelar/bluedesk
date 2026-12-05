@@ -11,7 +11,6 @@ from uagents import Agent, Context, Model, Protocol
 
 from bluedesk.logic import (
     ArtexError,
-    artex_export_titles,
     artex_findings_report,
     artex_start,
     artex_terminal,
@@ -72,22 +71,13 @@ def _report_window_seconds() -> int:
     return minutes * 60
 
 
-def _with_export_titles(text: str, task_id: str) -> str:
-    titles = artex_export_titles(task_id)
-    if not titles:
-        return text
-    head = text.splitlines()[:2]
-    head.extend(f"- {title}" for title in titles[:5])
-    return "\n".join(head)
-
-
 async def _poll_findings(ctx: Context, sender: str, msg: DeepScanRequest, task_id: str) -> None:
     deadline = time.monotonic() + _report_window_seconds()
     text = f"OffSec Agent: ARTEX task {task_id} status unknown."
     while True:
         try:
+            # Export titles (with severity) are tried first inside artex_findings_report.
             status, text = artex_findings_report(task_id)
-            text = _with_export_titles(text, task_id)
         except ArtexError as exc:
             status = ""
             text = f"OffSec Agent: {exc}"
