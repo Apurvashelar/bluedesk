@@ -1,4 +1,4 @@
-"""Lead Agent: the mailbox agent. Other names are called in-process unless you split them later."""
+"""Lead Agent: mailbox agent locally, endpoint agent when hosted (AGENT_ENDPOINT). Other names are called in-process unless you split them later."""
 
 from __future__ import annotations
 
@@ -159,16 +159,68 @@ def handle_text(session: Session, text: str) -> tuple[str, bool]:
     return prefix + GREETING, False
 
 
+def agent_seed() -> str:
+    return os.environ.get("AGENT_SEED") or os.environ.get("BLUEDESK_SEED", "lead-demo-seed-change-me")
+
+
+def agent_endpoint() -> str:
+    """Public /submit URL when hosted (AGENT_ENDPOINT, else Render's RENDER_EXTERNAL_URL). Empty means local mailbox mode."""
+    endpoint = os.environ.get("AGENT_ENDPOINT", "").strip()
+    if not endpoint and os.environ.get("RENDER_EXTERNAL_URL"):
+        endpoint = os.environ["RENDER_EXTERNAL_URL"].rstrip("/") + "/submit"
+    return endpoint
+
+
 def build_agent() -> Agent:
+    endpoint = agent_endpoint()
+    port = int(os.environ.get("PORT") or os.environ.get("BLUEDESK_PORT", "8091"))
+    if endpoint:
+        return Agent(
+            name=NAME,
+            seed=agent_seed(),
+            port=port,
+            endpoint=[endpoint],
+            network="testnet",
+            readme_path=str(ROOT / "bluedesk" / "AGENT_README.md"),
+            description=GREETING,
+        )
     return Agent(
         name=NAME,
-        seed=os.environ.get("BLUEDESK_SEED", "lead-demo-seed-change-me"),
-        port=int(os.environ.get("BLUEDESK_PORT", "8091")),
+        seed=agent_seed(),
+        port=port,
         mailbox=True,
         publish_agent_details=True,
         network="testnet",
         readme_path=str(ROOT / "bluedesk" / "AGENT_README.md"),
         description=GREETING,
+    )
+
+
+AGENTVERSE_NAME = "BlueDesk"
+AGENTVERSE_DESCRIPTION = (
+    "BlueDesk security desk: catches malicious npm pins (Sept 2025 debug/chalk compromise) and opens the pin PR, "
+    "flags phishing links and emails, statically checks fake job-test repos, and runs consent-gated scans."
+)
+STARTER_PROMPTS = ["help", "check express", "check email", "scan repo"]
+
+
+def register_with_agentverse() -> bool:
+    """Register the hosted endpoint as a chat agent on Agentverse. No-op without AGENTVERSE_API_KEY or an endpoint."""
+    api_key = os.environ.get("AGENTVERSE_API_KEY", "").strip()
+    endpoint = agent_endpoint()
+    if not api_key or not endpoint:
+        return False
+    from uagents_core.utils.registration import RegistrationRequestCredentials, register_chat_agent
+
+    return register_chat_agent(
+        AGENTVERSE_NAME,
+        endpoint,
+        active=True,
+        credentials=RegistrationRequestCredentials(agentverse_api_key=api_key, agent_seed_phrase=agent_seed()),
+        description=AGENTVERSE_DESCRIPTION,
+        readme=(ROOT / "bluedesk" / "AGENT_README.md").read_text(),
+        starter_prompts=STARTER_PROMPTS,
+        metadata={"categories": ["security"], "tags": ["security", "npm", "phishing", "supply-chain"], "is_public": "True"},
     )
 
 
@@ -207,6 +259,17 @@ def main() -> None:
     agent = build_agent()
     register(agent)
     set_agent_wallet(agent.wallet)
+
+    @agent.on_event("startup")
+    async def _agentverse(ctx: Context):
+        import asyncio
+
+        try:
+            if await asyncio.to_thread(register_with_agentverse):
+                ctx.logger.info(f"Registered {AGENTVERSE_NAME} on Agentverse at {agent_endpoint()}")
+        except Exception as exc:  # registration must never stop the agent
+            ctx.logger.error(f"Agentverse registration failed: {exc}")
+
     agent.run()
 
 

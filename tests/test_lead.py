@@ -233,3 +233,23 @@ class LeadPathTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HostedConfigTest(unittest.TestCase):
+    def test_no_key_means_no_registration(self):
+        import os
+        from unittest import mock
+        from bluedesk import lead
+
+        with mock.patch.dict(os.environ, {"AGENT_ENDPOINT": "https://x.example/submit"}, clear=False):
+            os.environ.pop("AGENTVERSE_API_KEY", None)
+            self.assertFalse(lead.register_with_agentverse())
+
+    def test_endpoint_from_render_url(self):
+        import os
+        from unittest import mock
+        from bluedesk import lead
+
+        with mock.patch.dict(os.environ, {"RENDER_EXTERNAL_URL": "https://svc.onrender.com/"}, clear=False):
+            os.environ.pop("AGENT_ENDPOINT", None)
+            self.assertEqual(lead.agent_endpoint(), "https://svc.onrender.com/submit")
