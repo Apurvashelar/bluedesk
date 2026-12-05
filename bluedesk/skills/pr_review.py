@@ -218,4 +218,4 @@ def render_markdown(review: PrReview, head_sha: str = "") -> str:
 
 
 def render_chat(review: PrReview) -> str:
-    return "\n".join(f"- [{'x' if c.ok else ' '}] {c.title}: {c.detail}" for c in review.checks)
+    return "\n".join(f"- {'Pass' if c.ok else 'FAIL'}: {c.title}. {c.detail}" for c in review.checks)

@@ -75,7 +75,7 @@ class RoutingOrderTest(unittest.TestCase):
         with mock.patch("bluedesk.lead._vuln.scan_repo") as scan:
             text, _ = handle_text(Session(), raw)
         scan.assert_not_called()
-        self.assertTrue(text.startswith("Phish Agent"))
+        self.assertTrue(text.startswith("**Phish Agent"))
 
     def test_bare_github_url_goes_to_vuln(self):
         with mock.patch("bluedesk.lead._vuln.scan_repo", return_value="Vuln Agent: CLEAN") as scan:

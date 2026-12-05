@@ -36,17 +36,19 @@ EXPRESS_PACKAGE_URL = "https://raw.githubusercontent.com/Apurvashelar/express/ma
 REPO_FIXTURE = ROOT / "tests" / "fixtures" / "react-fe-exam" / ".vscode" / "tasks.json"
 EMAIL_FIXTURE = ROOT / "tests" / "fixtures" / "verify-account.eml"
 GREETING = (
-    "Lead Agent here: BlueDesk, a seven-agent security desk.\n"
-    "- Vuln Agent: paste a GitHub repo URL (or 'scan repo <url>') to catch malicious code, fake job-test lures and bad npm pins.\n"
-    "- Phish Agent: paste a raw email (headers + body) or a link for a verdict; 'phish scan <email>' runs the paid "
-    "deep investigation with threat-intel enrichment (0.005 testnet FET, about half a cent).\n"
-    "- Threat Intel Agent: 'intel <url | domain | ip | hash | pkg@version>'.\n"
-    "- OffSec Agent: 'scan <allowlisted host> I am authorized to test this target' (passive baseline); "
-    "'deep scan ...' is the paid ARTEX pentest.\n"
-    "- Patch Agent opens the fix PR and Review Agent reviews it.\n"
-    "One prompt runs them all: 'full audit Apurvashelar/kyuto-prod I am authorized to test this target'.\n"
-    "Try: 'check email', 'phish scan sample', 'scan repo', 'check express', 'intel debug@4.4.2'."
+    "BlueDesk is a security desk of seven agents that checks emails, code, packages and websites for a small team.\n\n"
+    "**What you can ask**\n"
+    "- Phish Agent: paste a raw email or a link for a verdict. Example: `check email`\n"
+    "- Phish Agent, paid: full investigation with threat intel (0.005 testnet FET). Example: `phish scan sample`\n"
+    "- Vuln Agent: scan a GitHub repo for malware, fake job-test lures and bad npm pins. Example: `scan repo github.com/owner/repo`\n"
+    "- Threat Intel Agent: look up a URL, domain, IP, hash or package. Example: `intel debug@4.4.2`\n"
+    "- OffSec Agent: passive web baseline of an allowlisted host. Example: `scan <host> I am authorized to test this target`\n"
+    "- OffSec Agent, paid: ARTEX autonomous pentest. Example: `deep scan <host> I am authorized to test this target`\n"
+    "- Patch Agent and Review Agent: open and review a fix PR. Example: `check express`, then `yes`\n"
+    "- Lead Agent: run every agent in one go. Example: `full audit Apurvashelar/kyuto-prod I am authorized to test this target`\n\n"
+    "Send `pricing` for prices or `help` to see this menu again."
 )
+
 
 chat_proto = Protocol(spec=chat_protocol_spec)
 _vuln = Vuln()
@@ -322,7 +324,7 @@ def _route_enterprise(session: Session, raw: str, lowered: str) -> tuple[str, bo
     if lowered.startswith("full audit") or lowered.startswith("audit "):
         target, consent = audit_target(raw)
         if not target:
-            return "Lead Agent: say 'full audit <github repo> I am authorized to test this target'.", False
+            return "Lead Agent: name a repository. Send `full audit <github repo> I am authorized to test this target`.", False
         session.audit_target = target
         session.audit_consent = consent
         return audit_intro(target, consent), False
@@ -333,8 +335,8 @@ def _route_enterprise(session: Session, raw: str, lowered: str) -> tuple[str, bo
         session.pending_phish = body
         session.phish_action = "request_payment"
         return (
-            "Phish Agent: deep investigation queued. Price: 0.005 testnet FET (about half a US cent) per email. "
-            "After payment: header forensics, link and attachment extraction, lure/sentiment analysis, and threat-intel "
+            "**Phish Agent: deep investigation queued.** The price is 0.005 testnet FET (about half a US cent) per email. "
+            "After payment, we run header forensics, link and attachment extraction, lure analysis, and threat-intel "
             "enrichment of every URL, domain and hash.",
             False,
         )
@@ -358,17 +360,19 @@ def _route_enterprise(session: Session, raw: str, lowered: str) -> tuple[str, bo
 
 
 PRICING = (
-    "Lead Agent: BlueDesk pricing. Every agent is a priced service on Agentverse (Dorado testnet FET, Payment Protocol).\n"
-    "- Phish Agent: verdict free | deep investigation with threat-intel enrichment 0.005 FET per email (about half a cent). [paywall live]\n"
-    "- OffSec Agent: passive web baseline free | ARTEX autonomous pentest 0.1 FET per allowlisted host. [paywall live]\n"
-    "- Threat Intel Agent: single lookup free | bulk enrichment 0.001 FET per indicator.\n"
-    "- Vuln Agent: public repo scan free | private repo + continuous monitoring 0.02 FET per scan.\n"
-    "- Patch Agent + Review Agent: remediation PR with independent review 0.01 FET per PR.\n"
-    "- Lead Agent: full audit orchestration free in this demo.\n"
-    "Only the two [paywall live] services charge today; the rest are free for judges."
+    "**Lead Agent: BlueDesk pricing**\n\n"
+    "Each agent is a priced service on Agentverse. Payment uses Dorado testnet FET through the Payment Protocol.\n"
+    "- Phish Agent: verdict free. Deep investigation with threat-intel enrichment costs 0.005 FET per email (about half a cent). [paywall live]\n"
+    "- OffSec Agent: passive web baseline free. ARTEX autonomous pentest costs 0.1 FET per allowlisted host. [paywall live]\n"
+    "- Threat Intel Agent: single lookup free. Bulk enrichment costs 0.001 FET per indicator.\n"
+    "- Vuln Agent: public repo scan free. Private repo and continuous monitoring cost 0.02 FET per scan.\n"
+    "- Patch Agent and Review Agent: remediation PR with independent review costs 0.01 FET per PR.\n"
+    "- Lead Agent: full audit orchestration is free in this demo.\n\n"
+    "Only the two [paywall live] services charge today. The rest are free for judges."
 )
 
-_PHISH_UPSELL = "\nFull investigation with VirusTotal / urlscan.io / abuse.ch enrichment: 'phish scan <email>' (0.005 testnet FET)."
+_PHISH_UPSELL = ("\n\nWant every link and hash checked against live threat-intel feeds? "
+                 "Send `phish scan <email>` (0.005 testnet FET).")
 
 
 def _intel_ioc(raw: str) -> str:
@@ -582,7 +586,7 @@ async def on_chat(ctx: Context, sender: str, msg: ChatMessage):
         reply, end = "Lead Agent: that took longer than 60 seconds. Try again in a minute.", True
     except Exception as exc:  # the chat must always get an answer
         ctx.logger.exception("handle_text failed")
-        reply, end = f"Lead Agent: something failed while handling that ({type(exc).__name__}). Try 'help'.", True
+        reply, end = f"Lead Agent: something failed while handling that ({type(exc).__name__}). Send `help` to see what works.", True
     await maybe_request_deep_scan(ctx, sender, session)
     await maybe_request_phish_scan(ctx, sender, session)
     audit = bool(session.audit_target)

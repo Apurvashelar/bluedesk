@@ -67,7 +67,7 @@ class Patch:
             return f"{self.name}: {exc}"
         except GitHubError as exc:
             return f"{self.name}: {exc}"
-        return f"{self.name}: {url}"
+        return f"{self.name}: opened the pin PR: {url}"
 
     def open_remediation_pr(
         self, repo: str, base: str = "", findings: list[dict] | None = None
@@ -93,7 +93,7 @@ class Patch:
             return PatchResult(False, branch=branch, message=f"{self.name}: {full}@{base} has no package.json, nothing to pin.")
         plan = plan_remediation(pkg, findings)
         if plan.empty:
-            msg = f"{self.name}: no known-malicious npm pins on {full}@{base}; no PR needed."
+            msg = f"{self.name}: `{full}@{base}` has no known-malicious npm pins, so no PR needed."
             if token:
                 existing = gh.open_pull_for(token, owner, name, branch)
                 if existing:
@@ -123,8 +123,8 @@ class Patch:
                 diff=diff,
                 pins=pins,
                 message=(
-                    f"{self.name}: GITHUB_TOKEN is not set, so no PR was opened on {full}. "
-                    f"It would pin {summary}. Would-be diff:\n```diff\n{diff}```"
+                    f"{self.name}: no PR was opened on `{full}`, because GITHUB_TOKEN is not set. "
+                    f"The fix pins {summary}. Apply this diff by hand:\n```diff\n{diff}```"
                 ),
             )
 
@@ -171,7 +171,8 @@ class Patch:
             url,
             number,
             branch,
-            f"{self.name}: opened PR #{number} on {full}: {url}\nPins {summary}. Files: {', '.join(files)}.",
+            f"{self.name}: opened PR #{number} on `{full}`: {url}\n\n"
+            f"The PR pins {summary}. It changes {', '.join(f'`{f}`' for f in files)}. Review Agent checks it next.",
             diff,
             pins,
         )

@@ -117,7 +117,7 @@ def test_garbage_is_clean_and_never_raises(junk):
     if junk not in (12345,):
         assert r.verdict == "clean" and r.score == 0
         assert r.findings[0].rule_id == "NOTHING_TO_ANALYZE"
-    assert format_report(r).startswith("Phish Agent: CLEAN")
+    assert format_report(r).startswith("**Phish Agent: CLEAN")
 
 
 def test_malformed_email_never_raises():
@@ -261,7 +261,7 @@ def test_enrich_that_raises_is_contained():
     assert r.verdict == "malicious"
     assert r.enrichment == []
     assert "ENRICH_UNAVAILABLE" in rules(r)
-    assert "Threat intel enrichment\n" not in format_report(r)
+    assert "Threat intel enrichment:" not in format_report(r)
 
 
 def test_enrich_returning_junk_is_tolerated():
@@ -285,9 +285,9 @@ def test_no_vendor_claims_without_enrich(path):
 
 def test_format_full_sections_and_defanged_urls():
     text = format_report(analyze(M365.read_bytes()))
-    assert text.startswith("Phish Agent: MALICIOUS (score ")
-    for section in ("Sender:", "Subject:", "Authentication", "Indicators", "URLs (defanged)",
-                    "Lure analysis", "NLP lure/sentiment analysis (lexicon-based)", "Recommended actions",
+    assert text.startswith("**Phish Agent: MALICIOUS (")
+    for section in ("Sender:", "Authentication", "What we found", "URLs (defanged)",
+                    "Lure analysis", "lexicon-based NLP", "What to do now", "Checked by:",
                     "MITRE T1566.002", "Purge this message", "reset password"):
         assert section in text, section
     assert "https://" not in text and "http://" not in text
@@ -298,9 +298,10 @@ def test_format_full_sections_and_defanged_urls():
 def test_format_short_has_top_three():
     r = analyze(DOCUSIGN.read_bytes())
     text = format_report(r, "short")
-    assert text.startswith("Phish Agent: MALICIOUS")
-    assert text.count("\n- [") == 3
-    assert "Attachments" in format_report(r) and "RISKY" in format_report(r)
+    assert text.startswith("**Phish Agent: MALICIOUS")
+    assert text.split("**What we found**")[1].split("**What to do now**")[0].count("\n- ") == 3
+    assert "**Details**" not in text and len(text) <= 900
+    assert "Attachment:" in format_report(r) and "RISKY" in format_report(r)
 
 
 def test_format_stays_under_cap_for_huge_input():
@@ -324,7 +325,7 @@ def test_looks_like_email():
 
 def test_phish_analyze_method():
     text = Phish().analyze(M365.read_bytes())
-    assert text.startswith("Phish Agent: MALICIOUS")
+    assert text.startswith("**Phish Agent: MALICIOUS")
     short = Phish().analyze(M365.read_bytes(), detail="short")
     assert len(short) < len(text)
 
@@ -338,7 +339,7 @@ def test_poll_once_uses_engine():
             mock.patch("bluedesk.phish.imaplib.IMAP4_SSL", return_value=imap), \
             mock.patch("bluedesk.phish._smtp_reply") as reply:
         replies = Phish().poll_once()
-    assert len(replies) == 1 and replies[0].startswith("Phish Agent: MALICIOUS")
+    assert len(replies) == 1 and replies[0].startswith("**Phish Agent: MALICIOUS")
     reply.assert_called_once()
     assert reply.call_args[0][2] == "desk@acme-corp.example"  # never the attacker Reply-To
 

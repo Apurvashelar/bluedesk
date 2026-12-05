@@ -46,6 +46,7 @@ class AuditState:
     flagged: list[dict] = field(default_factory=list)
     pr_number: int = 0
     pr_url: str = ""
+    gaps: list[str] = field(default_factory=list)
     lines: dict[str, str] = field(default_factory=dict)
 
 
@@ -53,7 +54,7 @@ def _safe(agent: str, fn: Callable[[], str]) -> str:
     try:
         return fn()
     except Exception as exc:  # a step must never take the pipeline down
-        return f"{agent}: step failed ({type(exc).__name__}: {exc}). The audit continues."
+        return f"**{agent}: step failed** ({type(exc).__name__}: {exc}). The audit continues with the next agent."
 
 
 def _step_vuln(state: AuditState) -> str:
@@ -74,7 +75,7 @@ def _step_intel(state: AuditState) -> str:
 
     if not state.flagged:
         state.lines["intel"] = "no dependency IOCs to enrich"
-        return "Threat Intel Agent: no flagged dependencies to enrich from this repo."
+        return "**Threat Intel Agent: nothing to check.** The repository has no flagged dependencies to look up."
     blocks = []
     for pkg in state.flagged[:2]:
         version = pkg.get("exact_version") or pkg.get("from") or ""
@@ -91,19 +92,24 @@ def _step_offsec(state: AuditState) -> str:
     host = deployments().get(slug, "")
     if not host:
         state.lines["offsec"] = "skipped (no team-owned deployment mapped)"
-        return "OffSec Agent: skipped. This repo has no team-owned, allowlisted deployment, so no host was touched."
+        return ("**OffSec Agent: skipped.** This repository has no team-owned, allowlisted deployment. "
+                "We did not connect to any host.")
     if not state.consent:
         state.lines["offsec"] = "skipped (no consent phrase)"
         return (
-            f"OffSec Agent: {host} is allowlisted but the consent phrase was missing, so no connection was opened. "
-            "Re-run with: full audit <repo> I am authorized to test this target"
+            f"**OffSec Agent: skipped.** `{host}` is allowlisted, but the consent phrase was missing, so no connection was opened. "
+            "To include it, send `full audit <repo> I am authorized to test this target`."
         )
     if not allowlisted_host(host):
         state.lines["offsec"] = "refused (not allowlisted)"
-        return f"OffSec Agent: refused. {host} is not on the allowlist."
+        return f"**OffSec Agent: refused.** `{host}` is not on the allowlist, so we did not scan it."
     text = OffSec().assess(host)
     match = re.search(r"grade ([A-F][+-]?)", text)
     state.lines["offsec"] = f"{host} grade {match.group(1)}" if match else f"{host}: see OffSec report"
+    missing = [line.lower() for line in text.splitlines() if "missing" in line.lower() or "not set" in line.lower()]
+    gaps = [name for name, needle in (("HSTS", "strict-transport-security"), ("CSP", "content-security-policy"))
+            if any(needle in line for line in missing)]
+    state.gaps = gaps
     return text
 
 
@@ -115,21 +121,21 @@ def _step_patch(state: AuditState) -> str:
         if verdict == "MALICIOUS":
             state.lines["patch"] = "no PR: quarantine the repo instead"
             return (
-                "Patch Agent: no pull request. The risk is the repository itself, not a dependency pin. "
-                "Quarantine it: do not clone, open, or install it."
+                "**Patch Agent: no pull request.** The risk is the repository itself, not a dependency pin. "
+                "Quarantine it. Do not clone, open or install it."
             )
         state.lines["patch"] = "nothing to pin"
-        return "Patch Agent: no malicious or vulnerable pins to fix, so no pull request."
+        return "**Patch Agent: no pull request.** There are no malicious or vulnerable pins to fix."
     if not state.owner:
         state.lines["patch"] = "no repo"
-        return "Patch Agent: could not tell which GitHub repo to patch."
+        return "**Patch Agent: no pull request.** We could not tell which GitHub repository to patch."
     slug = f"{state.owner}/{state.repo}"
     if slug.lower() not in patch_repos():
         pins = ", ".join(f"{p.get('name')} {p.get('exact_version') or p.get('from')} -> {p.get('fix') or p.get('to') or '?'}" for p in state.flagged)
         state.lines["patch"] = "fix planned; repo not on the write allowlist"
         return (
-            f"Patch Agent: planned fix for {slug}: {pins}. BlueDesk only opens pull requests on repos whose owner "
-            "has connected it (write allowlist), so no PR was opened here."
+            f"**Patch Agent: fix planned** for `{slug}`: {pins}. BlueDesk opens pull requests only on repositories "
+            "whose owner connected it, so no PR was opened here. Apply these pins by hand."
         )
     result = Patch().open_remediation_pr(slug, findings=state.flagged)
     state.pr_number = int(getattr(result, "number", 0) or 0)
@@ -143,24 +149,59 @@ def _step_review(state: AuditState) -> str:
 
     if not state.pr_number:
         state.lines["review"] = "nothing to review"
-        return "Review Agent: no pull request to review."
+        return "**Review Agent: nothing to review.** No pull request was opened."
     text = Review().review_pr(f"{state.owner}/{state.repo}", state.pr_number, post=True)
     state.lines["review"] = "REQUEST_CHANGES" if "REQUEST_CHANGES" in text else ("APPROVE" if "APPROVE" in text else "done")
     return text
 
 
+def _executive(state: AuditState, host: str) -> str:
+    """One plain paragraph built from what each step actually reported."""
+    name = state.repo or state.target
+    verdict = str(getattr(state.report, "verdict", "")).upper()
+    names = [str(p.get("name")) for p in state.flagged[:3]]
+    bad = [p for p in state.flagged if p.get("malicious") or any(str(a).startswith("MAL-") for a in p.get("advisories", []))]
+    out = []
+    if verdict == "MALICIOUS" and state.flagged:
+        word = "hijacked" if bad else "vulnerable"
+        count = {1: "one", 2: "two", 3: "three"}.get(len(state.flagged), str(len(state.flagged)))
+        out.append(f"{name} ships {count} {word} npm release{'s' if len(state.flagged) > 1 else ''} ({', '.join(names)}).")
+    elif verdict == "MALICIOUS":
+        out.append(f"{name} contains malware. Quarantine it and do not run it.")
+    elif verdict == "SUSPICIOUS":
+        out.append(f"{name} has risky code that needs a human review.")
+    elif state.flagged:
+        out.append(f"{name} pins {len(state.flagged)} vulnerable package{'s' if len(state.flagged) > 1 else ''} ({', '.join(names)}).")
+    elif verdict:
+        out.append(f"{name} shows no malicious code or bad pins.")
+    review = state.lines.get("review", "")
+    if state.pr_number:
+        tail = {"APPROVE": ", and Review Agent approved it.", "REQUEST_CHANGES": ", and Review Agent asked for changes."}
+        out.append(f"Patch Agent opened PR #{state.pr_number} with the fix" + tail.get(review, "."))
+    elif state.flagged:
+        out.append("Patch Agent planned the fix but opened no PR. Apply the pins by hand.")
+    grade = re.search(r"grade ([A-F][+-]?)", state.lines.get("offsec", ""))
+    if grade:
+        if state.gaps:
+            out.append(f"The live site {host} scores grade {grade.group(1)} and lacks {' and '.join(state.gaps)}. Fix those headers next.")
+        else:
+            out.append(f"The live site {host} scores grade {grade.group(1)}.")
+    return " ".join(out)
+
+
 def _summary(state: AuditState) -> str:
     order = [("vuln", "Vuln"), ("intel", "Threat Intel"), ("offsec", "OffSec"), ("patch", "Patch"), ("review", "Review")]
     rows = [f"- {label} Agent: {state.lines.get(key, 'not run')}" for key, label in order]
-    tail = ""
     slug = f"{state.owner}/{state.repo}".lower()
     host = deployments().get(slug, "")
+    text = f"**Lead Agent: full audit complete** for `{state.target}`\n\n" + "\n".join(rows)
     if host:
-        tail = (
-            f"\nNext: a paid ARTEX autonomous pentest of {host} (0.1 testnet FET): "
-            f"deep scan {host} I am authorized to test this target"
-        )
-    return "Lead Agent: full audit complete.\n" + "\n".join(rows) + tail
+        text += (f"\n\nOptional next step: run a paid ARTEX autonomous pentest of `{host}` (0.1 testnet FET). "
+                 f"Send `deep scan {host} I am authorized to test this target`.")
+    summary = _executive(state, host)
+    if summary:
+        text += "\n\n**Executive summary**\n" + summary
+    return text
 
 
 STEPS: list[tuple[str, Callable[[AuditState], str]]] = [
@@ -173,11 +214,12 @@ STEPS: list[tuple[str, Callable[[AuditState], str]]] = [
 
 
 def audit_intro(target: str, consent: bool) -> str:
-    gate = "consent recorded" if consent else "no consent phrase, so OffSec will not touch any host"
+    gate = ("Consent is recorded." if consent
+            else "There is no consent phrase, so OffSec Agent will not connect to any host.")
     return (
-        f"Lead Agent: full audit of {target} ({gate}).\n"
-        "Pipeline: Vuln Agent (code + dependencies) -> Threat Intel Agent (IOC enrichment) -> "
-        "OffSec Agent (passive web baseline) -> Patch Agent (remediation PR) -> Review Agent (PR review). "
+        f"**Lead Agent: full audit started** for `{target}`. {gate}\n\n"
+        "Pipeline: Vuln Agent scans code and dependencies. Threat Intel Agent checks flagged packages. "
+        "OffSec Agent runs a passive web baseline. Patch Agent opens a fix PR. Review Agent reviews it.\n\n"
         "Each agent reports below."
     )
 
@@ -189,7 +231,7 @@ def run_audit(target: str, consent: bool) -> Iterator[str]:
         yield _safe(agent, lambda step=step: step(state))
         verdict = str(getattr(state.report, "verdict", "")).upper()
         if agent == "Vuln Agent" and verdict == "ERROR":
-            yield f"Lead Agent: stopping. Vuln Agent could not read {target}: {getattr(state.report, 'error', '')}"
+            yield f"**Lead Agent: audit stopped.** Vuln Agent could not read `{target}`: {getattr(state.report, 'error', '')}"
             return
     yield _summary(state)
 

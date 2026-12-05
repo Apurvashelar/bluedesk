@@ -53,9 +53,14 @@ class Review:
 
         result = evaluate(files, base_pkg, head_pkg, head_lock)
         url = pr.get("html_url") or f"https://github.com/{owner}/{name}/pull/{number}"
+        bottom = ("The fix is safe to merge. Every check passed." if result.verdict == "APPROVE"
+                  else "Do not merge yet. Fix the failed checks below first.")
         lines = [
-            f"{self.name}: PR #{number} {url} verdict {result.verdict} "
-            f"({result.passed}/{len(result.checks)} checks passed).",
+            f"**{self.name}: {result.verdict} ({result.passed}/{len(result.checks)} checks passed)** for PR #{number} {url}",
+            "",
+            bottom,
+            "",
+            "**Checks**",
             render_chat(result),
         ]
         if post:

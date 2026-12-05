@@ -354,7 +354,7 @@ class NoKeyTest(_Base):
                 self.assertEqual((result.status, result.called), ("no_key", False))
                 self.assertFalse(any(needle in url for url in router.hosts()))
                 consulted = next(line for line in format_intel(report).splitlines()
-                                 if line.startswith("Sources consulted:"))
+                                 if line.startswith("Checked by:"))
                 self.assertNotIn(provider, consulted)
 
     def test_no_key_providers_are_not_called_or_consulted(self):
@@ -367,10 +367,10 @@ class NoKeyTest(_Base):
         self.assertNotIn("virustotal", urls)
         self.assertNotIn("abuse.ch", urls)
         text = format_intel(report)
-        consulted = next(line for line in text.splitlines() if line.startswith("Sources consulted:"))
+        consulted = next(line for line in text.splitlines() if line.startswith("Checked by:"))
         for name in ("VirusTotal", "Google Safe Browsing", "URLhaus", "ThreatFox", "AlienVault OTX"):
             self.assertNotIn(name, consulted)
-            self.assertIn(f"- {name}: not configured", text)
+            self.assertIn(name, next(l for l in text.splitlines() if l.startswith("- Not configured")))
         self.assertIn("urlscan.io", consulted)
         self.assertIn("Local IOC set", consulted)
 
@@ -419,7 +419,7 @@ class EngineTest(_Base):
         self.assertIn("rate limit", results[-1].detail)
         self.assertEqual(sum("virustotal" in u for u in router.hosts()), 4)
         consulted = format_intel(enrich_one("9.9.9.9")).splitlines()
-        line = next(item for item in consulted if item.startswith("Sources consulted:"))
+        line = next(item for item in consulted if item.startswith("Checked by:"))
         self.assertNotIn("VirusTotal", line)
 
     def test_cache_avoids_second_call(self):
@@ -501,11 +501,11 @@ class AggregationTest(unittest.TestCase):
         src._aggregate(report)
         text = format_intel(report)
         lines = text.splitlines()
-        self.assertEqual(lines[0], "Threat Intel Agent: debug@4.4.2 (npm)")
-        self.assertTrue(lines[1].startswith("Verdict: MALICIOUS (score "))
-        self.assertIn("- OSV.dev: hit — MAL-2025-46974", text)
-        self.assertIn("Sources consulted: OSV.dev, Local IOC set", text)
-        self.assertIn("Recommended:", text)
+        self.assertTrue(lines[0].startswith("**Threat Intel Agent: MALICIOUS ("))
+        self.assertTrue(lines[0].endswith("for `debug@4.4.2` (npm)"))
+        self.assertIn("- OSV.dev: hit (MAL-2025-46974", text)
+        self.assertIn("Checked by: OSV.dev, Local IOC set", text)
+        self.assertIn("**What to do now**", text)
 
 
 if __name__ == "__main__":

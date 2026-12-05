@@ -1057,69 +1057,100 @@ def _lure(text: str, ctx: _Ctx, has_links: bool) -> dict:
 
 # --------------------------------------------------------------------------- formatting
 
-def format_report(report: PhishReport, detail: str = "full") -> str:
-    """Chat-friendly plain text. URLs and domains are defanged. Capped near 3500 chars."""
-    head = f"{AGENT}: {report.verdict.upper()} (score {report.score}/100)"
-    real = [f for f in report.findings if f.severity != "info"] or report.findings
-
-    def finding_line(f: Finding) -> str:
-        mitre = f" [MITRE {f.mitre}]" if f.mitre else ""
-        return f"- [{f.severity.upper()}] {f.title}: {f.evidence}{mitre}"
-
-    if detail == "short":
-        lines = [head]
-        if report.sender:
-            lines.append(f"Sender: {_defang_sender(report.sender)}")
-        lines += [finding_line(f) for f in real[:3]]
-        return _cap("\n".join(lines))
-
-    lines = [head,
-             f"Sender: {_defang_sender(report.sender) or 'n/a'}",
-             f"Subject: {_defang_text(report.subject) or 'n/a'}",
-             f"Input: {report.input_kind}"]
-
-    lines += ["", "Authentication"]
-    if report.auth:
-        lines.append("- " + " | ".join(f"{k.upper()}: {report.auth.get(k, 'n/a')}" for k in ("spf", "dkim", "dmarc")))
+def _what_it_is(report: PhishReport) -> str:
+    """Plain words for a non-expert: what kind of message this is and whether to trust it."""
+    ids = {f.rule_id for f in report.findings}
+    if report.verdict == "clean":
+        return "We found no signs of phishing in this message. Treat it as normal mail and stay careful with links."
+    brand = ""
+    for f in report.findings:
+        m = re.search(r"impersonates ([A-Za-z0-9 ]+)$", f.title) or re.search(r"Brand name '([^']+)'", f.title)
+        if m:
+            brand = m.group(1).strip().title()
+            break
+    imp = f" that impersonates {brand}" if brand else ""
+    if ids & {"LURE_BEC_PAYMENT", "DISPLAY_NAME_EXEC_FREEMAIL"}:
+        kind, act = (f"a payment-fraud email{imp}",
+                     "Do not pay, buy gift cards or reply. Confirm the request by phone with the real person.")
+    elif any(a.get("risky") for a in report.attachments):
+        kind, act = f"a phishing email with a dangerous attachment{imp}", "Do not open the attachment or click any link."
+    elif ids & {"LURE_CREDENTIAL", "FORM_PASSWORD", "DOMAIN_LOOKALIKE"}:
+        kind, act = f"a credential-phishing email{imp}", "Do not click the link, enter a password or reply."
     else:
-        lines.append("- No SPF/DKIM/DMARC results available" + ("" if report.input_kind == "eml" else " (not a full email)"))
+        kind, act = f"a phishing email{imp}", "Do not click links, open attachments or reply."
+    if report.verdict == "suspicious":
+        return f"This looks like {kind}. The evidence is not conclusive. {act}"
+    return f"This is {kind}. {act}"
 
-    lines += ["", "Indicators"]
-    lines += [finding_line(f) for f in real[:8]]
-    if len(real) > 8:
-        lines.append(f"- ...and {len(real) - 8} more")
 
-    if report.urls or report.domains:
-        lines += ["", "URLs (defanged)" if report.urls else "Domains (defanged)"]
-        for url in report.urls[:8]:
-            shown = defang(url)
-            lines.append("- " + (shown if len(shown) <= 140 else shown[:137] + "..."))
-        if len(report.urls) > 8:
-            lines.append(f"- ...and {len(report.urls) - 8} more")
-        if not report.urls:
-            lines += ["- domain " + defang(d) for d in report.domains[:5]]
+def _finding_line(f: Finding) -> str:
+    evidence = f.evidence.strip().rstrip(".")
+    mitre = f" (MITRE {f.mitre})" if f.mitre else ""
+    return f"- {f.title}: {evidence}{mitre}" if evidence else f"- {f.title}{mitre}"
 
+
+def _footer(report: PhishReport) -> str:
+    parts = ["header forensics", "link and domain analysis", "lure analysis"]
     if report.attachments:
-        lines += ["", "Attachments"]
-        for att in report.attachments[:5]:
-            tag = " RISKY" if att.get("risky") else ""
-            lines.append(f"- {att['name']} ({att['content_type']}, {att['size']} bytes) sha256 {att['sha256'][:16]}...{tag}")
-
-    lure_hits = {k: v for k, v in (report.lure or {}).items() if v.get("score")}
-    if lure_hits:
-        lines += ["", "Lure analysis: NLP lure/sentiment analysis (lexicon-based)"]
-        for cat, val in sorted(lure_hits.items(), key=lambda kv: -kv[1]["score"]):
-            phrases = ", ".join(f'"{p}"' for p in val["phrases"][:4])
-            lines.append(f"- {cat} {val['score']}/10: {phrases}")
-
+        parts.append("attachment hashing")
     if report.enrichment:
-        lines += ["", "Threat intel enrichment"]
-        lines += [f"- {line}" for line in report.enrichment[:8]]
+        m = re.search(r"against (.+)$", report.enrichment[0])
+        parts.append(m.group(1) if m and "local IOC" not in m.group(1) else "Threat Intel Agent")
+    return "Checked by: " + ", ".join(parts) + "."
 
-    lines += ["", "Recommended actions"]
-    lines += [f"- {a}" for a in _actions(report)]
-    lines += ["", "Engine: offline header/body/attachment parsing (eml_analyzer-style), "
-                  "Sublime-style rules, MITRE ATT&CK T1566 mapping."]
+
+def format_report(report: PhishReport, detail: str = "full") -> str:
+    """Chat-friendly Markdown. URLs and domains are defanged. Capped near 3500 chars."""
+    subject = _defang_text(report.subject) or _defang_sender(report.sender)
+    if subject:
+        target = f"\"{subject[:80]}\""
+    elif report.urls or report.domains:
+        target = f"`{defang(report.urls[0] if report.urls else report.domains[0])[:100]}`"
+    else:
+        target = "the pasted text"
+    head = f"**{AGENT}: {report.verdict.upper()} ({report.score}/100)** for {target}"
+    real = [f for f in report.findings if f.severity != "info"] or report.findings
+    actions = _actions(report)
+    short = detail == "short"
+
+    lines = [head, "", _what_it_is(report)]
+    if real:
+        lines += ["", "**What we found**"]
+        lines += [_finding_line(f) for f in real[: 3 if short else 5]]
+    lines += ["", "**What to do now**"]
+    lines += [f"{i}. {a}" for i, a in enumerate(actions[: 2 if short else 4], 1)]
+
+    if not short:
+        lines += ["", "**Details**"]
+        lines.append(f"- Sender: `{_defang_sender(report.sender) or 'n/a'}`")
+        if report.auth:
+            lines.append("- Authentication: " + ", ".join(
+                f"{k.upper()} {report.auth.get(k, 'n/a')}" for k in ("spf", "dkim", "dmarc")))
+        else:
+            lines.append("- Authentication: no SPF, DKIM or DMARC results"
+                         + ("" if report.input_kind == "eml" else " (input is not a full email)"))
+        lines += [_finding_line(f) for f in real[5:7]]
+        if report.urls:
+            shown = [defang(u) for u in report.urls[:3]]
+            lines.append("- URLs (defanged): " + ", ".join(f"`{s if len(s) <= 100 else s[:97] + '...'}`" for s in shown)
+                         + (f", and {len(report.urls) - 3} more" if len(report.urls) > 3 else ""))
+        elif report.domains:
+            lines.append("- Domains (defanged): " + ", ".join(f"`{defang(d)}`" for d in report.domains[:5]))
+        for att in report.attachments[:3]:
+            tag = ", RISKY" if att.get("risky") else ""
+            lines.append(f"- Attachment: `{att['name']}` ({att['content_type']}{tag}), sha256 `{att['sha256'][:16]}...`")
+        lure_hits = {k: v for k, v in (report.lure or {}).items() if v.get("score")}
+        if lure_hits:
+            top = sorted(lure_hits.items(), key=lambda kv: -kv[1]["score"])[:3]
+            lines.append("- Lure analysis, lexicon-based NLP: " + "; ".join(
+                f"{cat} {val['score']}/10 (" + ", ".join(f'"{p}"' for p in val["phrases"][:2]) + ")" for cat, val in top))
+        if report.enrichment:
+            lines.append("- Threat intel enrichment:")
+            lines += [f"  - {line}" for line in report.enrichment[:4]]
+        if len(actions) > 4:
+            lines.append("- Also: " + " ".join(actions[4:]))
+
+    lines += ["", _footer(report)]
     return _cap("\n".join(lines))
 
 
@@ -1127,25 +1158,25 @@ def _actions(report: PhishReport) -> list[str]:
     ids = {f.rule_id for f in report.findings}
     from_dom = _domain_of(report.sender)
     if report.verdict == "clean":
-        return ["No action needed. Keep reporting anything unexpected."]
+        return ["No action needed. Report anything unexpected from this sender."]
     acts = []
     if from_dom in _FREEMAIL:
         _n, addr = parseaddr(report.sender)
-        acts.append(f"Block sender address {_defang_sender(addr)} (free-mail domain: do not block the whole domain).")
+        acts.append(f"Block the sender address `{_defang_sender(addr)}`. It is free mail, so do not block the whole domain.")
     elif from_dom:
-        acts.append(f"Block sender domain {defang(registrable(from_dom))} at the mail gateway.")
-    acts.append("Purge this message from all mailboxes (search by sender and subject).")
+        acts.append(f"Block the sender domain `{defang(registrable(from_dom))}` at the mail gateway.")
+    acts.append("Purge this message from all mailboxes. Search by sender and subject.")
     if report.urls:
-        acts.append("Block the listed URLs/domains at the web proxy and DNS filter.")
+        acts.append("Block the linked domains at the web proxy and DNS filter.")
     if report.attachments and any(a.get("risky") for a in report.attachments):
-        acts.append("Block the attachment SHA-256 on endpoints; check EDR for anyone who opened it.")
+        acts.append("Block the attachment SHA-256 on endpoints. Check EDR for anyone who opened it.")
     if ids & {"LURE_CREDENTIAL", "FORM_PASSWORD", "DOMAIN_LOOKALIKE", "LOCAL_IOC"} or report.urls:
-        acts.append("If anyone clicked or entered credentials: reset password, revoke sessions, re-check MFA.")
+        acts.append("If anyone clicked or typed a password, reset password, revoke sessions and re-check MFA.")
     if ids & {"LURE_BEC_PAYMENT", "DISPLAY_NAME_EXEC_FREEMAIL", "LURE_SECRECY"}:
-        acts.append("Verify any payment or gift-card request by phone with the real person; never by reply.")
-    acts.append("Report to the abuse contact of the sending domain/host and to reportphishing@apwg.org.")
+        acts.append("Verify any payment or gift-card request by phone with the real person. Never verify by reply.")
+    acts.append("Report it to the sending host's abuse contact and to `reportphishing@apwg.org`.")
     if report.verdict == "suspicious":
-        acts.insert(0, "Quarantine pending analyst review; do not click links or open attachments.")
+        acts.insert(0, "Quarantine the message until an analyst reviews it.")
     return acts
 
 

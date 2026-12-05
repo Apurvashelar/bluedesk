@@ -58,8 +58,8 @@ class IntelTest(unittest.TestCase):
         self.assertIn("MAL-2025-46974", text)
         self.assertIn("GHSA-4x49-vf9v-38px", text)
         self.assertIn("- OSV.dev: hit", text)
-        self.assertIn("Sources consulted: OSV.dev", text)
-        self.assertIn("Verdict: MALICIOUS", text)
+        self.assertIn("Checked by: OSV.dev", text)
+        self.assertIn("Threat Intel Agent: MALICIOUS", text)
         self.assertEqual(opened.call_count, 1)
         self.assertEqual(opened.call_args.args[0].full_url, "https://api.osv.dev/v1/query")
         body = json.loads(opened.call_args.args[0].data.decode())
@@ -69,16 +69,16 @@ class IntelTest(unittest.TestCase):
     def test_defanged_local_url_is_known_bad(self):
         text = Intel().lookup("hxxp://testsafebrowsing.appspot.com/s/phishing.html")
         self.assertIn("Threat Intel Agent:", text)
-        self.assertIn("Verdict: MALICIOUS", text)
-        self.assertIn("Sources consulted: Local IOC set", text)
+        self.assertIn("Threat Intel Agent: MALICIOUS", text)
+        self.assertIn("Checked by: Local IOC set", text)
         self.assertIn("hxxp://", text)
         self.assertIn("[.]", text)
         self.assertNotIn("http://", text)
 
     def test_unknown_domain_is_no_match(self):
         text = Intel().lookup("unknown.example")
-        self.assertIn("Verdict: UNKNOWN", text)
-        self.assertIn("Sources consulted: Local IOC set", text)
+        self.assertIn("Threat Intel Agent: UNKNOWN", text)
+        self.assertIn("Checked by: Local IOC set", text)
         self.assertNotIn("MALICIOUS", text)
         self.assertNotIn("CLEAN", text)
         self.assertIn("unknown[.]example", text)
@@ -86,7 +86,7 @@ class IntelTest(unittest.TestCase):
     def test_offline_npm_uses_local_advisories(self):
         with mock.patch("urllib.request.urlopen", side_effect=AssertionError("network")):
             text = Intel().lookup("debug@4.4.2")
-        self.assertIn("Verdict: MALICIOUS", text)
+        self.assertIn("Threat Intel Agent: MALICIOUS", text)
         self.assertIn("MAL-2025-46974", text)
         self.assertIn("offline", text)
 

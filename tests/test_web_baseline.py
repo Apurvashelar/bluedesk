@@ -270,9 +270,9 @@ class AssessTest(_NoNetwork):
         self.assertTrue(all(host == "kyuto.apurvashelar.me" for _s, host, _m, _p in calls))
         self.assertTrue(report.tls["http_redirect"])
         text = format_baseline(report)
-        self.assertTrue(text.startswith(f"OffSec Agent: grade {report.grade} ("))
-        self.assertIn("— kyuto.apurvashelar.me", text.splitlines()[0])
-        self.assertIn("1 critical", text.splitlines()[0])
+        self.assertTrue(text.startswith(f"**OffSec Agent: grade {report.grade} ("))
+        self.assertIn("`kyuto.apurvashelar.me`", text.splitlines()[0])
+        self.assertIn("1 critical", text)
         self.assertNotIn("xyz987", text)
         self.assertNotIn("topsecret", text)
         self.assertNotIn("/admin", text)
@@ -340,8 +340,8 @@ class AssessTest(_NoNetwork):
             self.addCleanup(patch.stop)
         report = assess("kyuto.apurvashelar.me")
         self.assertIn("RuntimeError", report.error)
-        self.assertTrue(format_baseline(report).startswith("OffSec Agent: grade "))
-        self.assertTrue(format_baseline(None).startswith("OffSec Agent: grade ?"))
+        self.assertTrue(format_baseline(report).startswith("**OffSec Agent: grade "))
+        self.assertTrue(format_baseline(None).startswith("**OffSec Agent: grade ?"))
 
     def test_time_budget_stops_cleanly(self):
         clock = iter(range(0, 1000, 5))
@@ -374,10 +374,10 @@ class WiringTest(_NoNetwork):
         self.assertGreaterEqual(run.call_args.kwargs["budget_s"], 1.0)
         self.assertEqual(result.status, "completed")
         self.assertIn("grade B", result.summary)
-        self.assertTrue(result.text.startswith("OffSec Agent: grade B (0 findings"))
+        self.assertTrue(result.text.startswith("**OffSec Agent: grade B (72/100)**"))
         with mock.patch.object(offsec, "scan_target", return_value=result):
             text = offsec.OffSec().report("kyuto.apurvashelar.me", "I am authorized to test this target")
-        self.assertTrue(text.startswith("OffSec Agent: grade B"))
+        self.assertTrue(text.startswith("**OffSec Agent: grade B"))
         self.assertIn("Authorized testing only", text)
 
     def test_owner_owned_repo_still_opens_no_socket(self):
@@ -393,7 +393,7 @@ class WiringTest(_NoNetwork):
         with mock.patch.object(offsec, "_assess", return_value=fake) as run:
             first = offsec.OffSec().assess("kyuto-prod.onrender.com")
             second = offsec.OffSec().assess("kyuto-prod.onrender.com")
-        self.assertTrue(first.startswith("OffSec Agent: grade A"))
+        self.assertTrue(first.startswith("**OffSec Agent: grade A"))
         self.assertIn("Rate limit", second)
         self.assertEqual(run.call_count, 1)
         with mock.patch.object(wb, "_tcp") as tcp, mock.patch.object(wb, "_http") as http:
@@ -406,7 +406,7 @@ class WiringTest(_NoNetwork):
         reset_scan_limits()
         fake = BaselineReport("kyuto-prod.onrender.com", grade="A", score=95, tcp={443: True})
         with mock.patch.object(offsec, "_assess", return_value=fake):
-            self.assertTrue(offsec.OffSec().assess("kyuto-prod.onrender.com").startswith("OffSec Agent: grade A"))
+            self.assertTrue(offsec.OffSec().assess("kyuto-prod.onrender.com").startswith("**OffSec Agent: grade A"))
 
 
 if __name__ == "__main__":

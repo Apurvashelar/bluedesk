@@ -773,51 +773,75 @@ _ORDER = {HIT: 0, CLEAN: 1, NOT_SEEN: 2, ERROR: 3, SKIPPED: 4, NO_KEY: 5}
 
 
 def _detail_line(result: SourceResult) -> str:
-    if result.status == NO_KEY:
-        return f"- {result.provider}: not configured"
     label = {NOT_SEEN: "not seen"}.get(result.status, result.status)
     line = f"- {result.provider}: {label}"
     if result.detail and result.detail != label:
-        line += f" — {result.detail}"
+        line += f" ({result.detail})"
     if result.link and result.status in _CONSULTED:
         line += f" <{result.link}>"
     return line
 
 
-def _recommendation(report: IntelReport) -> str:
+def _bottom_line(report: IntelReport, shown: str) -> str:
+    package = report.kind in ("npm", "pypi")
+    if report.verdict == "malicious":
+        return (f"`{shown}` is a known-malicious package release. Do not install it." if package
+                else f"`{shown}` is known-malicious infrastructure. Do not visit it or send data to it.")
+    if report.verdict == "suspicious":
+        return f"At least one source flags `{shown}`. Treat it as unsafe until someone reviews the context."
+    if report.verdict == "clean":
+        return f"No consulted source flags `{shown}`. That lowers the risk, but it does not prove it is safe."
+    if report.kind == "unknown":
+        return "We could not read this as an indicator."
+    return f"No source has seen `{shown}`. New infrastructure often looks like this, so check where it came from."
+
+
+def _recommendation(report: IntelReport) -> list[str]:
     package = report.kind in ("npm", "pypi")
     if report.verdict == "malicious":
         if package:
-            return ("Do not install this version. Pin to the last clean release, purge it from lockfiles and caches, "
-                    "and rotate secrets on any machine that installed it.")
-        return ("Block it at DNS, proxy, and mail gateway; search logs and mailboxes for it; "
-                "reset credentials for anyone who visited it or submitted data.")
+            return ["Do not install this version. Pin the last clean release.",
+                    "Purge it from lockfiles and package caches.",
+                    "Rotate secrets on any machine that installed it."]
+        return ["Block it at DNS, the web proxy and the mail gateway.",
+                "Search logs and mailboxes for it.",
+                "Reset credentials for anyone who visited it or submitted data."]
     if report.verdict == "suspicious":
-        return "Treat as suspicious: do not open or install it until someone reviews the context."
+        return ["Do not open or install it yet.", "Ask someone to review where it came from."]
     if report.verdict == "clean":
-        return "No consulted source flags it. Clean is not a guarantee; keep normal caution."
+        return ["No action needed. Keep normal caution."]
     if report.kind == "unknown":
-        return "Send an npm package@version, PyPI name==version, URL, domain, IP, email, or file hash."
-    return "No source has seen it. Absence of evidence is not a clean verdict; check context before trusting it."
+        return ["Send an npm package@version, PyPI name==version, URL, domain, IP, email or file hash."]
+    return ["Check the context before you trust it. Absence of evidence is not a clean verdict."]
 
 
 def format_intel(report: IntelReport) -> str:
-    """Render a report. The IOC is defanged; provider report links stay clickable."""
+    """Render a report as chat Markdown. The IOC is defanged; provider report links stay clickable."""
     shown = _shown(report.kind, report.ioc)
-    lines = [f"{NAME}: {shown} ({report.kind})", f"Verdict: {report.verdict.upper()} (score {report.score}/100)"]
+    lines = [f"**{NAME}: {report.verdict.upper()} ({report.score}/100)** for `{shown}` ({report.kind})", "",
+             _bottom_line(report, shown)]
     offline = [r for r in report.results if r.status == SKIPPED and r.detail == "offline"]
     ordered = sorted(
-        (r for r in report.results if r not in offline),
+        (r for r in report.results if r not in offline and r.status != NO_KEY),
         key=lambda r: (_ORDER.get(r.status, 6), -r.severity),
     )
-    lines.extend(_detail_line(r) for r in ordered)
-    if offline:
-        lines.append(f"- Network providers: offline (BLUEDESK_OFFLINE=1), {len(offline)} not called")
-    consulted = [r.provider for r in ordered if r.status in _CONSULTED and r.called]
-    lines.append("Sources consulted: " + (", ".join(consulted) if consulted else "none"))
+    if ordered:
+        lines += ["", "**What we found**"]
+        lines.extend(_detail_line(r) for r in ordered[:5])
+    lines += ["", "**What to do now**"]
+    lines += [f"{i}. {step}" for i, step in enumerate(_recommendation(report), 1)]
+    details = [_detail_line(r) for r in ordered[5:]]
     if report.summary:
-        lines.append("Summary: " + report.summary)
-    lines.append("Recommended: " + _recommendation(report))
+        details.append("- Summary: " + report.summary)
+    no_key = [r.provider for r in report.results if r.status == NO_KEY]
+    if no_key:
+        details.append("- Not configured, so not called: " + ", ".join(no_key))
+    if offline:
+        details.append(f"- Network providers: offline (BLUEDESK_OFFLINE=1), {len(offline)} not called")
+    if details:
+        lines += ["", "**Details**"] + details
+    consulted = [r.provider for r in ordered if r.status in _CONSULTED and r.called]
+    lines += ["", "Checked by: " + (", ".join(consulted) if consulted else "none") + "."]
     return "\n".join(lines)
 
 
@@ -838,7 +862,7 @@ def enrich_lines(iocs: list[str]) -> list[str]:
             hits = [r for r in report.results if r.status == HIT and r.severity >= 2]
             evidence = "; ".join(f"{r.provider}: {r.detail}" for r in hits[:3])
             line = f"{NAME}: {shown} {report.verdict.upper()} ({report.score}/100)"
-            lines.append(line + (f" — {evidence}" if evidence else ""))
+            lines.append(line + (f": {evidence}" if evidence else ""))
             continue
         notes = [f"{r.provider}: {r.detail}" for r in report.results if r.called and r.status != HIT and r.detail][:2]
         lines.append(f"{shown}: no threat-intel hits yet, likely fresh or unlisted infrastructure" + (f" ({'; '.join(notes)})" if notes else ""))
