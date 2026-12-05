@@ -1,6 +1,13 @@
 # BlueDesk
 
-Lead Agent is a Fetch.ai mailbox agent. Vuln Agent pins known-malicious npm versions, Review Agent checks the file again, Patch Agent opens the pull request, Phish Agent checks links, and OffSec Agent scans only an allowlisted host after consent. The work runs in one process (`DEMO_INPROCESS=1`).
+![tag:innovationlab](https://img.shields.io/badge/innovationlab-3D8BD3)
+![tag:hackathon](https://img.shields.io/badge/hackathon-5F43F1)
+
+Agent address: `agent1qwfnuv3u452nn8eq7wklp4jn9zlt2e06s9nlj890rr0xwvdc907dqj82yd3`
+Agentverse profile: https://agentverse.ai/agents/details/agent1qwfnuv3u452nn8eq7wklp4jn9zlt2e06s9nlj890rr0xwvdc907dqj82yd3/profile
+Hosted endpoint: https://bluedesk-lead.onrender.com/submit (Render free tier)
+
+Lead Agent is a Fetch.ai uAgent. Hosted, it serves the chat protocol at `AGENT_ENDPOINT` and registers on Agentverse when `AGENTVERSE_API_KEY` is set; locally, without `AGENT_ENDPOINT`, it is a mailbox agent. Vuln Agent pins known-malicious npm versions, Review Agent checks the file again, Patch Agent opens the pull request, Phish Agent checks links, and OffSec Agent scans only an allowlisted host after consent. The work runs in one process (`DEMO_INPROCESS=1`).
 
 ## Run the pin check
 
