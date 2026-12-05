@@ -272,8 +272,8 @@ class ReviewPrTest(unittest.TestCase):
         request, calls = self.fake(GOOD_PKG, _pr_files("package.json"))
         with mock.patch("bluedesk.github_pr._request", side_effect=request):
             text = Review().review_pr(REPO, 5)
-        self.assertTrue(text.startswith("Review Agent:"))
-        self.assertIn("verdict APPROVE", text)
+        self.assertTrue(text.startswith("**Review Agent:"))
+        self.assertIn("Review Agent: APPROVE", text)
         self.assertIn("4/4", text)
         posted = [b for m, p, b in calls if m == "POST" and p.endswith("/reviews")][0]
         self.assertEqual(posted["event"], "COMMENT")
@@ -317,7 +317,7 @@ class ReviewPrTest(unittest.TestCase):
         request, _ = self.fake(GOOD_PKG, _pr_files("package.json"), fail="/reviews")
         with mock.patch("bluedesk.github_pr._request", side_effect=request):
             text = Review().review_pr(REPO, 5)
-        self.assertIn("verdict APPROVE", text)
+        self.assertIn("Review Agent: APPROVE", text)
         self.assertIn("Verdict not posted", text)
 
     def test_existing_report_still_works(self):

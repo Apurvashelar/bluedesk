@@ -957,53 +957,73 @@ _ORDER = {name: index for index, name in enumerate(SEVERITIES)}
 
 
 def format_baseline(report: BaselineReport, detail: str = "full") -> str:
-    """Plain text. Starts with 'OffSec Agent: grade B (N findings: ...) — host'."""
+    """Chat Markdown. Starts with '**OffSec Agent: grade B (N/100)** for host'."""
     try:
         return _format(report, detail)
     except Exception as exc:
-        return f"OffSec Agent: grade ? (report could not be formatted: {exc.__class__.__name__}) — {getattr(report, 'host', '')}"
+        return (f"**OffSec Agent: grade ?** for {getattr(report, 'host', '')}\n\n"
+                f"The report could not be formatted ({exc.__class__.__name__}). Run the scan again.")
+
+
+def _bottom_line(report: BaselineReport, counts: dict[str, int]) -> str:
+    if counts["critical"]:
+        return (f"This site exposes something an attacker can use today. "
+                f"Fix the {counts['critical']} critical issue{'s' if counts['critical'] > 1 else ''} before anything else.")
+    if counts["high"] or counts["medium"]:
+        return "The site is reachable and has no critical exposure. It lacks some standard protections, so fix the items below."
+    return "The site follows the standard web protections we check. No urgent action is needed."
 
 
 def _format(report: BaselineReport, detail: str) -> str:
     if report.refused:
-        return f"OffSec Agent: refused. {report.host or '(none)'} is {report.error}"
+        return (f"**OffSec Agent: refused** for `{report.host or '(none)'}`\n\n"
+                f"We did not scan it, because it is {report.error}. We only scan hosts that the owner has authorized.")
     counts = report.counts()
-    tally = ", ".join(f"{counts[name]} {name}" for name in SEVERITIES)
-    lines = [
-        f"OffSec Agent: grade {report.grade} ({len(report.findings)} findings: {tally}) — {report.host}",
-        f"Passive web baseline (OWASP ZAP baseline-style; Mozilla Observatory score {report.score}). "
-        f"{report.requests} HTTP requests, {report.elapsed}s. No exploit payloads, no fuzzing, no auth attempts.",
-    ]
-    if report.tcp:
-        lines.append("TCP: " + ", ".join(f"{port} {'open' if ok else 'closed'}" for port, ok in sorted(report.tcp.items())))
-    tls = report.tls
-    if tls.get("protocol") or tls.get("verify_code") or tls.get("error"):
-        parts = []
-        if tls.get("protocol"):
-            parts.append(f"{tls.get('protocol')} {tls.get('cipher', '')}".strip())
-        if tls.get("subject"):
-            parts.append(f"subject {tls['subject']}")
-        if tls.get("issuer"):
-            parts.append(f"issuer {tls['issuer']}")
-        if isinstance(tls.get("days_left"), int):
-            parts.append(f"{tls['days_left']} days to expiry")
-        parts.append("verified" if tls.get("verified") else "NOT verified")
-        if "http_redirect" in tls:
-            parts.append("HTTP->HTTPS redirect " + ("yes" if tls["http_redirect"] else "no"))
-        lines.append("TLS: " + "; ".join(parts))
+    tally = ", ".join(f"{counts[name]} {name}" for name in SEVERITIES if counts[name])
+    short = detail != "full"
+    lines = [f"**OffSec Agent: grade {report.grade} ({report.score}/100)** for `{report.host}`", "",
+             _bottom_line(report, counts)]
     ordered = sorted(report.findings, key=lambda item: (_ORDER.get(item.severity, 9), item.id))
-    if detail != "full":
-        ordered = [item for item in ordered if item.severity != "info"][:5]
-    for item in ordered:
-        if detail == "full":
-            lines.append(
-                f"- [{item.severity.upper()}] {item.title}. {item.evidence} Fix: {item.remediation} "
-                f"({item.owasp}, {item.cwe}; {item.source})"
-            )
-        else:
-            lines.append(f"- [{item.severity.upper()}] {item.title}")
-    if detail == "full":
-        lines.extend(f"Note: {note}" for note in report.notes)
+    real = [item for item in ordered if item.severity != "info"]
+    if real:
+        lines += ["", f"**What we found** ({tally or 'no issues'})"]
+        for item in real[: 3 if short else 5]:
+            ev = f" {item.evidence.strip()}" if item.evidence and not short else ""
+            lines.append(f"- {item.severity.capitalize()}: {item.title}.{ev} ({item.owasp}, {item.cwe})")
+        lines += ["", "**What to do now**"]
+        lines += [f"{i}. {item.remediation.strip()}" for i, item in enumerate(real[: 2 if short else 4], 1)]
+    else:
+        lines += ["", "**What to do now**", "1. No action needed. Re-run this baseline after each deploy."]
+    if not short:
+        details = []
+        if report.tcp:
+            details.append("- TCP: " + ", ".join(f"{port} {'open' if ok else 'closed'}" for port, ok in sorted(report.tcp.items())))
+        tls = report.tls
+        if tls.get("protocol") or tls.get("verify_code") or tls.get("error"):
+            parts = []
+            if tls.get("protocol"):
+                parts.append(f"{tls.get('protocol')} {tls.get('cipher', '')}".strip())
+            if tls.get("issuer"):
+                parts.append(f"issuer {tls['issuer']}")
+            if isinstance(tls.get("days_left"), int):
+                parts.append(f"{tls['days_left']} days to expiry")
+            parts.append("verified" if tls.get("verified") else "NOT verified")
+            if "http_redirect" in tls:
+                parts.append("HTTP to HTTPS redirect " + ("yes" if tls["http_redirect"] else "no"))
+            details.append("- TLS: " + ", ".join(parts))
+        if len(real) > 5:
+            details.append("- Also: " + "; ".join(f"{i.title} ({i.severity})" for i in real[5:10]))
+        info = [item for item in ordered if item.severity == "info"]
+        if info:
+            details.append("- Info: " + "; ".join(i.title for i in info[:4]))
+        sources = sorted({item.source for item in real[:5] if item.source})
+        if sources:
+            details.append("- Rule sources: " + "; ".join(sources))
+        details.extend(f"- Note: {note}" for note in report.notes[:3])
+        details.append(f"- Scope: {report.requests} HTTP requests in {report.elapsed}s. "
+                       "No exploit payloads, fuzzing or login attempts.")
+        lines += ["", "**Details**"] + details
     if report.error:
-        lines.append(f"Note: {report.error}")
+        lines += ["", f"Note: {report.error}"]
+    lines += ["", "Checked by: passive web baseline (OWASP ZAP baseline-style), Mozilla Observatory-style scoring, TLS handshake."]
     return "\n".join(lines)

@@ -918,14 +918,14 @@ def scan_repo(text: str) -> RepoScanReport:
 
 # --------------------------------------------------------------------------- report text
 
-_REMEDIATION_MALWARE = (
-    "Remediation:",
-    "1. Do not npm install / npm start it, and do not open the folder in VS Code (tasks auto-run).",
-    "2. Report it: https://github.com/contact/report-abuse (fake job-interview repo, DPRK Contagious Interview).",
-    "3. If already opened/run: disconnect; from a clean device rotate GitHub, npm, cloud, email creds; move crypto to a new wallet.",
-    "4. Hunt for BeaverTail/InvisibleFerret: ~/.npl, ~/.n2/, ~/.n3/, ~/p.zi or ~/p2.zip, stray python from $HOME, "
-    "and assume browser passwords and wallet extensions (MetaMask, Phantom) were stolen.",
+_STEPS_MALWARE = (
+    "Do not run `npm install` or `npm start`. Do not open the folder in VS Code, because its tasks run on open.",
+    "Report the repository at https://github.com/contact/report-abuse as a fake job-interview lure.",
+    "If you already opened or ran it, disconnect the machine. From a clean device, rotate GitHub, npm, cloud and email credentials.",
+    "Move any crypto to a new wallet. Treat browser passwords and wallet extensions as stolen.",
 )
+_HUNT_MALWARE = ("Hunt for BeaverTail and InvisibleFerret: `~/.npl`, `~/.n2/`, `~/.n3/`, `~/p.zi`, `~/p2.zip`, "
+                 "and stray Python processes started from `$HOME`. This matches the DPRK Contagious Interview campaign.")
 
 MAX_REPORT_CHARS = 3500
 
@@ -944,71 +944,70 @@ def _group(findings: list[Finding]) -> list[tuple[Finding, list[int]]]:
 
 def format_repo_report(report: RepoScanReport, detail: str = "full") -> str:
     if report.verdict == "ERROR":
-        return f"Vuln Agent: ERROR — {report.target}\n{report.error or 'Unknown error.'}"
-    head = f"Vuln Agent: {report.verdict} (score {report.score}/100) — {report.target}"
+        return (f"**Vuln Agent: ERROR** for `{report.target}`\n\n{report.error or 'Unknown error.'}\n\n"
+                "Check the repository name and try again. Private repositories need a GitHub token.")
+    target = f"`{report.target}`" if report.target and report.target != "(files)" else "the submitted files"
+    head = f"**Vuln Agent: {report.verdict} ({report.score}/100)** for {target}"
     malware = any(f.category == "malware" and f.severity in ("critical", "high") for f in report.findings)
     bad_deps = [p for p in report.packages if p.get("malicious")]
+    secrets = any(f.category == "secret" for f in report.findings)
     if report.verdict == "MALICIOUS" and malware:
-        banner = "**Do NOT clone, open in VS Code, or npm install this repository.**"
+        bottom = ("This repository contains malware that runs when you install or open it. "
+                  "Do NOT clone, open in VS Code, or npm install this repository.")
+        steps = list(_STEPS_MALWARE)
     elif report.verdict == "MALICIOUS":
-        banner = "**Do NOT npm install this tree: it pins known-malicious releases. Apply the pins below first.**"
+        names = ", ".join(f"`{p['name']}`" for p in bad_deps[:3]) or "known-malicious releases"
+        bottom = (f"This project pins hijacked npm releases ({names}). "
+                  "Do NOT npm install this tree until you apply the safe pins below.")
+        steps = ["Pin each flagged package to the safe version listed below.",
+                 "Delete `node_modules` and the flagged lockfile entries, then run `npm cache clean --force`.",
+                 "Rotate any token that an earlier install could have read."]
     elif report.verdict == "SUSPICIOUS":
-        banner = "**Review the findings below before running anything from this repository.**"
+        bottom = "This repository has risky code or exposed secrets. Review the findings before you run anything from it."
+        steps = (["Revoke and rotate each committed secret now."] if secrets else []) + [
+            "Read every install script before you run `npm install`.",
+            "Ask the author to explain any obfuscated or encoded code."]
     else:
-        banner = f"No malicious patterns in {report.files_scanned} files (static scan only; not a guarantee)."
+        bottom = (f"We found no malicious patterns in {report.files_scanned} files. "
+                  "This is a static scan, so it does not prove the code is safe.")
+        steps = ["Keep dependencies pinned and re-scan after each release."]
     groups = _group(report.findings)
-    if detail == "short":
-        lines = [head, banner]
-        for f, nums in groups[:5]:
-            lines.append(f"- [{f.severity.upper()}] {f.title} — {f.file}:{nums[0]}")
-        return "\n".join(lines)
+    short = detail == "short"
 
-    footer: list[str] = []
+    lines = [head, "", bottom]
+    if groups:
+        lines += ["", "**What we found**"]
+        for f, nums in groups[: 3 if short else 5]:
+            more = f" and {len(nums) - 1} more lines" if len(nums) > 1 else ""
+            lines.append(f"- {f.severity.capitalize()}: {f.title} at `{f.file}:{nums[0]}`{more} (MITRE {f.mitre})")
+    lines += ["", "**What to do now**"]
+    lines += [f"{i}. {s}" for i, s in enumerate(steps[: 2 if short else 4], 1)]
+
+    osv = {p.get("osv") for p in report.packages}
+    sources = ["static rules for malware, secrets and supply-chain abuse"]
     if report.packages:
-        footer.append("\nDependency audit")
+        sources.append("OSV.dev" if "checked" in osv else "local advisory table")
+    footer = ["", "Checked by: " + ", ".join(sources) + "."]
+    if short:
+        return "\n".join(lines + footer)
+
+    details = ["", "**Details**", f"- Scanned {report.files_scanned} files and found {len(report.findings)} issues."]
+    if report.packages:
         flagged = [p for p in report.packages if p.get("advisories") or p.get("issues")]
+        note = "OSV live" if "checked" in osv else ("OSV unreachable, local table only" if "unreachable" in osv else "local table")
+        details.append(f"- Dependency audit: {len(report.packages)} deps checked ({note}), {len(flagged)} flagged.")
         for p in flagged[:6]:
             status = "MALICIOUS" if p.get("malicious") else ("vulnerable" if p.get("advisories") else "check")
             ids = ", ".join(p.get("advisories", [])[:3]) or "; ".join(p.get("issues", []))
             fix = f" Fix: {p['fix']}." if p.get("fix") else ""
-            footer.append(f"- {p['name']} {p.get('exact_version') or p.get('spec')} → {status} ({ids}).{fix}")
-        osv = {p.get("osv") for p in report.packages}
-        note = "OSV live" if "checked" in osv else ("OSV unreachable, local table only" if "unreachable" in osv else "local table")
-        footer.append(f"{len(report.packages)} deps checked ({note}); {len(flagged)} flagged.")
+            details.append(f"  - {p['name']} {p.get('exact_version') or p.get('spec')} → {status} ({ids}).{fix}")
     if report.verdict == "MALICIOUS" and malware:
-        footer.append("")
-        footer.extend(_REMEDIATION_MALWARE)
-    elif bad_deps:
-        footer.append(
-            "\nRemediation: apply the pins above, delete node_modules and the lockfile entries, run "
-            "npm cache clean --force, and rotate any token an earlier install could have read."
-        )
-    elif report.verdict == "SUSPICIOUS":
-        footer.append("\nRemediation: revoke and rotate any committed secret; read install scripts before npm install.")
-
-    lines = [head, banner, f"Files scanned: {report.files_scanned}. Findings: {len(report.findings)}."]
-    budget = MAX_REPORT_CHARS - len("\n".join(footer)) - 60
-    used = len("\n".join(lines))
-    shown = 0
-    current_sev = ""
-    for f, nums in groups:
-        where = f"{f.file}:{nums[0]}" + (f" (+lines {', '.join(map(str, nums[1:4]))})" if len(nums) > 1 else "")
-        block = []
-        if f.severity != current_sev:
-            block.append(f"\n{f.severity.upper()}")
-        block.append(f"- {f.title} — {where}")
-        block.append(f"  `{f.snippet}`")
-        block.append(f"  {f.source} | MITRE {f.mitre}")
-        size = len("\n".join(block)) + 1
-        if used + size > budget:
-            break
-        lines.extend(block)
-        used += size
-        shown += 1
-        current_sev = f.severity
-    if shown < len(groups):
-        lines.append(f"(+{len(groups) - shown} more finding groups)")
-    text = "\n".join(lines + footer)
+        details.append("- " + _HUNT_MALWARE)
+    rest = groups[5:]
+    extra = ["- Other findings: " + "; ".join(f"{f.title} at `{f.file}:{nums[0]}`" for f, nums in rest[:4])
+             + (f"; and {len(rest) - 4} more." if len(rest) > 4 else ".")] if rest else []
+    evidence = [f"- Evidence at `{f.file}:{nums[0]}`: `{f.snippet}`" for f, nums in groups[:2] if f.snippet]
+    text = "\n".join(lines + details + evidence + extra + footer)
     if len(text) > MAX_REPORT_CHARS:
         text = text[: MAX_REPORT_CHARS - 20].rsplit("\n", 1)[0] + "\n(report truncated)"
     return text

@@ -137,7 +137,7 @@ class FetchTest(unittest.TestCase):
             report = scan_repo("https://github.com/gone/away")
         self.assertEqual(report.verdict, "ERROR")
         self.assertIn("not found", report.error)
-        self.assertTrue(format_repo_report(report).startswith("Vuln Agent: ERROR"))
+        self.assertTrue(format_repo_report(report).startswith("**Vuln Agent: ERROR"))
 
         def offline(request, timeout):
             raise urllib.error.URLError("no route")
@@ -179,20 +179,20 @@ class RulesTest(unittest.TestCase):
             self.assertLessEqual(len(f.snippet), 120)
             self.assertNotIn("https://example.invalid", f.snippet)  # defanged
         text = format_repo_report(report)
-        self.assertTrue(text.startswith("Vuln Agent: MALICIOUS (score "))
+        self.assertTrue(text.startswith("**Vuln Agent: MALICIOUS ("))
         self.assertIn("Do NOT clone, open in VS Code, or npm install this repository.", text)
         self.assertIn("server/controllers/auth.js:17", text)
         self.assertIn("~/.npl", text)
         self.assertIn("hxxps://example[.]invalid", text)
         self.assertLessEqual(len(text), 3500)
         short = format_repo_report(report, "short")
-        self.assertLessEqual(len(short.splitlines()), 7)
+        self.assertLessEqual(len(short), 900)
 
     def test_clean_fixture(self):
         report = scan_files(load("clean_app"), online=False)
         self.assertEqual(report.verdict, "CLEAN", [(f.rule_id, f.file) for f in report.findings])
         self.assertEqual(report.findings, [])
-        self.assertIn("CLEAN (score 0/100)", format_repo_report(report))
+        self.assertIn("CLEAN (0/100)", format_repo_report(report))
 
     def test_secrets(self):
         files = load("secrets_leak")
@@ -364,8 +364,8 @@ class VulnAgentTest(unittest.TestCase):
             "os.environ", {"BLUEDESK_OFFLINE": "1"}
         ):
             text = Vuln().scan_repo("https://github.com/evil/lure")
-        self.assertTrue(text.startswith("Vuln Agent: MALICIOUS (score "), text[:80])
-        self.assertIn("— github.com/evil/lure", text.splitlines()[0])
+        self.assertTrue(text.startswith("**Vuln Agent: MALICIOUS ("), text[:80])
+        self.assertIn("`github.com/evil/lure`", text.splitlines()[0])
         self.assertIn(".vscode/tasks.json:17", text)
 
 
