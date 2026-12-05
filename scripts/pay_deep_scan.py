@@ -25,7 +25,8 @@ from uagents_core.contrib.protocols.payment import (
 )
 
 CHAT = "deep scan kyuto.apurvashelar.me I am authorized to test this target"
-_state = {"complete": False, "dispatched": False, "relay": False}
+_state = {"dispatched": False}
+_background: list[asyncio.Task] = []
 
 
 def _chat(text: str) -> ChatMessage:
@@ -61,11 +62,18 @@ def _transfer(wallet, recipient: str, amount_fet: str) -> str:
     return submitted.tx_hash
 
 
-def _maybe_exit() -> None:
-    if _state["complete"] and _state["dispatched"]:
-        os._exit(0)
-    if _state["relay"]:
-        os._exit(0)
+def _is_findings_summary(text: str) -> bool:
+    lowered = text.lower()
+    return "artex task" in lowered and " status " in lowered
+
+
+def _wait_seconds() -> int:
+    raw = os.environ.get("BUYER_WAIT_SECONDS", "1500") or "1500"
+    try:
+        seconds = int(raw)
+    except ValueError:
+        seconds = 1500
+    return seconds if seconds >= 0 else 1500
 
 
 def main() -> None:
@@ -73,8 +81,9 @@ def main() -> None:
     if "--print-wallet" in sys.argv:
         print(agent.wallet.address())
         return
+    listen = "--listen" in sys.argv
     lead = os.environ.get("LEAD_ADDRESS", "").strip()
-    if not lead:
+    if not listen and not lead:
         raise SystemExit("Set LEAD_ADDRESS.")
 
     chat_proto = Protocol(spec=chat_protocol_spec)
@@ -83,6 +92,17 @@ def main() -> None:
     @agent.on_event("startup")
     async def startup(ctx: Context):
         print(agent.wallet.address(), flush=True)
+
+        async def _stop_after_wait() -> None:
+            await asyncio.sleep(_wait_seconds())
+            print("buyer wait elapsed", flush=True)
+            os._exit(0)
+
+        task = asyncio.create_task(_stop_after_wait())
+        _background.append(task)
+        if listen:
+            print("buyer listening", flush=True)
+            return
         await asyncio.sleep(20)
         await ctx.send(lead, _chat(CHAT))
 
@@ -97,11 +117,10 @@ def main() -> None:
         lowered = text.lower()
         if "dispatched" in lowered:
             _state["dispatched"] = True
-        if "deep scan started" in lowered or "artex task" in lowered:
-            _state["relay"] = True
-        if not _state["dispatched"] and ("worker offline" in lowered or "refused" in lowered):
+        if _is_findings_summary(text):
+            os._exit(0)
+        if not listen and not _state["dispatched"] and ("worker offline" in lowered or "refused" in lowered):
             os._exit(1)
-        _maybe_exit()
 
     @chat_proto.on_message(ChatAcknowledgement)
     async def on_ack(ctx: Context, sender: str, msg: ChatAcknowledgement):
@@ -133,8 +152,6 @@ def main() -> None:
     @payment_proto.on_message(CompletePayment)
     async def on_complete(ctx: Context, sender: str, msg: CompletePayment):
         print(f"CompletePayment: {msg.transaction_id}", flush=True)
-        _state["complete"] = True
-        _maybe_exit()
 
     @payment_proto.on_message(CancelPayment)
     async def on_cancel(ctx: Context, sender: str, msg: CancelPayment):

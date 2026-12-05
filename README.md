@@ -17,7 +17,7 @@ Built at the SJSU Fetch-a-thon 2026 for the Best Use of Fetch.ai track.
 
 ## Agents
 
-BlueDesk has seven roles behind one registered uAgents agent. The Lead Agent is the one you chat with. The specialists run in its process, and the paid deep scan goes to a separate OffSec worker agent.
+BlueDesk has seven roles behind two registered uAgents agents (Lead and the OffSec worker). The other five run in Lead's process.
 
 | Agent | What it does |
 |---|---|
@@ -55,7 +55,7 @@ flowchart LR
 
 ## Authorized testing only
 
-OffSec Agent refuses unless the message contains `I am authorized to test this target`. Both `scan` and `deep scan` work only on allowlisted hosts: scanme.nmap.org, which permits scanning, and two hosts the team owns, kyuto-prod.onrender.com and kyuto.apurvashelar.me. The free `scan` opens ports 80 and 443 only, sends no exploit payloads, and allows at most 3 checks per minute. The paid ARTEX assessment is the newest part of BlueDesk.
+OffSec Agent refuses unless the message contains `I am authorized to test this target`. The free `scan` allowlist is scanme.nmap.org, which permits scanning, plus kyuto-prod.onrender.com and kyuto.apurvashelar.me. `scanme.nmap.org` is on the free `scan` allowlist only. Deep scan covers only the two kyuto hosts. The free `scan` opens ports 80 and 443 only, sends no exploit payloads, and allows at most 3 checks per minute. The paid ARTEX assessment is the newest part of BlueDesk.
 
 ## Quickstart
 
