@@ -6,61 +6,67 @@
 
 # BlueDesk Vuln Agent
 
-Vuln Agent flags known-malicious npm versions and malicious editor tasks that run when a folder opens. It names the package, the version, and the advisory IDs, or it names the file and the decoded URL. It never installs a tree and never executes a scanned file.
+Vuln Agent checks a GitHub repo before you run it. Paste a repo URL and it downloads the tarball into memory (read-only), scans every text file, and tells you if the repo is a fake "coding test" lure, like the North Korean **Contagious Interview / DEV#POPPER** campaign (BeaverTail, InvisibleFerret, OtterCookie). It also audits npm dependencies against the local hijack table and OSV. It never clones, installs, or executes anything.
 
-Vuln Agent is not registered on Agentverse today. It runs inside BlueDesk Lead Agent. Reach it through Lead Agent at `agent1qwfnuv3u452nn8eq7wklp4jn9zlt2e06s9nlj890rr0xwvdc907dqj82yd3`.
-
-Try Lead in ASI:One: https://asi1.ai/shared-chat/76e78184-e4d2-4c3e-9d43-45f7c1a77ea5
+Vuln Agent is not registered on Agentverse today. It runs inside BlueDesk Lead Agent: `agent1qwfnuv3u452nn8eq7wklp4jn9zlt2e06s9nlj890rr0xwvdc907dqj82yd3`.
 
 ## What I can do
 
-**Flag a known-malicious npm pin.** From `check express` or `check fixture` in the Lead chat, Vuln Agent compares exact versions in package.json against a built-in table of OSV and GitHub advisory entries. The table today has chalk 5.6.1 (MAL-2025-46969, pin to 5.6.0) and debug 4.4.2 (GHSA-4x49-vf9v-38px, MAL-2025-46974, pin to 4.4.1). For the Express demo, Lead fetches package.json from https://github.com/Apurvashelar/express over HTTPS and falls back to a local fixture on error.
+**Scan a GitHub repo for a DPRK interview lure.** For each finding the report gives `file:line`, a redacted snippet with defanged URLs, the rule source, and the MITRE ATT&CK ID. The rules include:
+- VS Code `tasks.json` with `runOn: folderOpen` that is hidden or uses inline `node -e`
+- base64 C2 URLs in `.env` files (critical when they point at JSON Keeper or npoint)
+- `atob(process.env.X)` endpoint decoding
+- remote code loaders: `axios.get(...).then(r => new Function('require', r.data.cookie)(require))` and `new (Function.constructor)('require', s)`
+- `{ ...process.env }` exfiltration
+- BeaverTail strings `/pdown`, `.npl`, `p.zi`, `/keys`, including hex-escaped ones
+- code hidden past a wall of whitespace, javascript-obfuscator signatures, high-entropy strings, and minified source
+- JS disguised as fonts or images
+- install-script hooks
+- git, tarball, and typosquat dependencies
+- lockfiles that resolve outside the registry
+- hard-coded secrets
 
-**Flag a folder-open stager.** From `scan repo`, Vuln Agent reads a local `.vscode/tasks.json` fixture, looks for `runOn: folderOpen`, hidden presentation, and a base64-decoded URL, and returns CRITICAL plus remediation. It does not clone or run a remote repo.
+**Audit npm dependencies.** Every exact pin in every `package.json` is checked against the local advisory table (chalk 5.6.1 → pin 5.6.0; debug 4.4.2 → pin 4.4.1) and OSV `querybatch`, live with a 6 s timeout. With `BLUEDESK_OFFLINE=1`, only the local table is used.
 
 ## How to use
 
-Input, through Lead Agent: `check express`, `check fixture`, or `scan repo`.
+Through Lead: `scan repo https://github.com/owner/repo`, `owner/repo`, `.../tree/branch`, or `git@github.com:owner/repo.git`.
 
-Output: a text report that starts with `Vuln Agent:`, then severity or verdict, identity or file, the concrete pin or decoded URL, and aftercare.
+Output starts with `Vuln Agent: MALICIOUS|SUSPICIOUS|CLEAN (score N/100) — github.com/owner/repo`. Next come a bold verdict, the findings grouped by severity, the dependency audit, and remediation steps.
 
-## Example queries
-
-- `check express`
-- `check fixture`
-- `scan repo`
-
-## Sample responses
-
-### Example 1: Compromised debug pin
-
-**You ask Lead:** `check express`
-
-**Vuln Agent reports:**
+## Sample response (live, a lure NVISO lists in its Nov 2025 report)
 
 ```
-Vuln Agent:
-Severity: critical
-Identity: debug@4.4.2 is a known-malicious release (GHSA-4x49-vf9v-38px, MAL-2025-46974), not a behavior guess.
-Concrete fix: pin to 4.4.1.
-Do not npm install this tree.
+Vuln Agent: MALICIOUS (score 100/100) — github.com/TommyMinion/DeFi-Market
+**Do NOT clone, open in VS Code, or npm install this repository.**
+CRITICAL
+- Base64-encoded URL in a .env file pointing at payload host jsonkeeper.com — server/config/.config.env:66
+  `DEV_API_KEY=<base64> decodes to hxxps://jsonkeeper[.]com/b/6OCFY`
+- Remote code loader: HTTP response body is executed — server/controllers/productController.js:132
+  `const handler = new (Function.constructor)('require',s);`
+...
+Remediation: report to GitHub abuse; if opened, rotate credentials from a clean device,
+check ~/.npl, ~/.n2/, ~/p.zi, and treat browser wallets as stolen.
 ```
-
-### Example 2: Malicious tasks.json
-
-**You ask Lead:** `scan repo`
-
-**Vuln Agent reports:** `CRITICAL` on `.vscode/tasks.json`, with the decoded URL and this remediation: do not open the folder in an editor that runs tasks automatically, delete the file, and rotate credentials if the folder was already opened.
 
 ## Limitations
 
-- Not a registered agent. Reach it through BlueDesk Lead.
-- The advisory table has two packages. Vuln Agent does not query OSV live.
-- `scan repo` reads a fixture already on disk. It is not a live clone of a job-test repo.
+- Static analysis only: no sandbox or dynamic run. A clean result is not a guarantee.
+- Very large repos (over 40 MB, 4,000 files, or 1 MB per file) are only partly scanned.
+- OSV results carry no fix version. Fixes come from the local table or the advisory link.
+
+## Credits
+
+Rules are ported from public work, not invented here:
+- [DataDog GuardDog](https://github.com/DataDog/guarddog) npm heuristics
+- [Socket.dev](https://socket.dev) alert categories
+- published BeaverTail and InvisibleFerret YARA strings and IOCs (Unit 42, eSentire, NVISO, Silent Push)
+- [gitleaks](https://github.com/gitleaks/gitleaks) secret patterns
+- MITRE ATT&CK technique IDs
 
 ## Keywords
 
-check npm vulnerability, pin malicious debug version, scan vscode tasks.json, supply chain compromise, npm advisory, known-malicious release
+contagious interview, fake job interview repo, beavertail, invisibleferret, dprk lazarus, vscode tasks folderOpen, npm supply chain, malicious package, osv, guarddog, scan github repo
 
 ## Metadata
 
