@@ -36,10 +36,16 @@ EXPRESS_PACKAGE_URL = "https://raw.githubusercontent.com/Apurvashelar/express/ma
 REPO_FIXTURE = ROOT / "tests" / "fixtures" / "react-fe-exam" / ".vscode" / "tasks.json"
 EMAIL_FIXTURE = ROOT / "tests" / "fixtures" / "verify-account.eml"
 GREETING = (
-    "Lead Agent here. Vuln Agent checks the npm pins, Review Agent re-checks them, Patch Agent opens the pull request, "
-    "Phish Agent reads a link or the report inbox, Threat Intel Agent looks up an indicator, "
-    "and OffSec Agent scans only an allowlisted host after consent. "
-    "Say 'scan repo' for the static tasks.json check, 'check email' for the phishing fixture, or 'intel debug@4.4.2'."
+    "Lead Agent here: BlueDesk, a seven-agent security desk.\n"
+    "- Vuln Agent: paste a GitHub repo URL (or 'scan repo <url>') to catch malicious code, fake job-test lures and bad npm pins.\n"
+    "- Phish Agent: paste a raw email (headers + body) or a link for a verdict; 'phish scan <email>' runs the paid "
+    "deep investigation with threat-intel enrichment (0.005 testnet FET, about half a cent).\n"
+    "- Threat Intel Agent: 'intel <url | domain | ip | hash | pkg@version>'.\n"
+    "- OffSec Agent: 'scan <allowlisted host> I am authorized to test this target' (passive baseline); "
+    "'deep scan ...' is the paid ARTEX pentest.\n"
+    "- Patch Agent opens the fix PR and Review Agent reviews it.\n"
+    "One prompt runs them all: 'full audit Apurvashelar/kyuto-prod I am authorized to test this target'.\n"
+    "Try: 'check email', 'phish scan sample', 'scan repo', 'check express', 'intel debug@4.4.2'."
 )
 
 chat_proto = Protocol(spec=chat_protocol_spec)
@@ -61,6 +67,10 @@ class Session:
     deep_action: str = ""
     deep_task_id: str = ""
     deep_task_status: str = ""
+    audit_target: str = ""
+    audit_consent: bool = False
+    pending_phish: str = ""
+    phish_action: str = ""
 
 
 _sessions: dict[str, Session] = {}
@@ -77,6 +87,8 @@ def _other_command(lowered: str) -> bool:
     if "check" in lowered and ("fixture" in lowered or "package" in lowered):
         return True
     if lowered.startswith("deep scan") or lowered.startswith("threat intel") or lowered.startswith("intel"):
+        return True
+    if lowered.startswith(("full audit", "audit ", "phish", "analyze email", "scan repo ")) or "github.com/" in lowered:
         return True
     if "http://" in lowered or "https://" in lowered:
         return True
@@ -169,8 +181,14 @@ def handle_text(session: Session, text: str) -> tuple[str, bool]:
         session.deep_action = ""
     if lowered != "yes":
         _clear_pin(session)
+    session.audit_target = ""
+    session.phish_action = ""
+    session.pending_phish = ""
     if lowered in {"hi", "hello", "start", "help"}:
         return prefix + GREETING, False
+    routed = _route_enterprise(session, raw, lowered)
+    if routed is not None:
+        return prefix + routed[0], routed[1]
     if lowered == "ping":
         return prefix + "Lead Agent: pong", True
     if lowered in {"scan repo", "check repo"}:
@@ -277,6 +295,63 @@ def handle_text(session: Session, text: str) -> tuple[str, bool]:
     return prefix + GREETING, False
 
 
+PHISH_SAMPLE = ROOT / "tests" / "fixtures" / "phish" / "m365_credential_harvest.eml"
+
+
+def _github_target(raw: str) -> str:
+    for token in raw.split():
+        if "github.com/" in token.lower() or token.lower().startswith("git@github.com:"):
+            return token.strip("<>()[],.;")
+    return ""
+
+
+def _intel_enrich():
+    from bluedesk.skills.intel_sources import enrich_lines
+
+    return enrich_lines
+
+
+def _route_enterprise(session: Session, raw: str, lowered: str) -> tuple[str, bool] | None:
+    """New multi-agent routes. None means fall through to the original commands."""
+    from bluedesk.orchestrator import audit_intro, audit_target
+
+    if lowered.startswith("full audit") or lowered.startswith("audit "):
+        target, consent = audit_target(raw)
+        if not target:
+            return "Lead Agent: say 'full audit <github repo> I am authorized to test this target'.", False
+        session.audit_target = target
+        session.audit_consent = consent
+        return audit_intro(target, consent), False
+    if lowered.startswith("phish scan") or lowered.startswith("paid phish"):
+        body = raw.split(maxsplit=2)[2] if len(raw.split(maxsplit=2)) == 3 else ""
+        if body.strip().lower() in {"", "sample"}:
+            body = PHISH_SAMPLE.read_text() if PHISH_SAMPLE.exists() else EMAIL_FIXTURE.read_text()
+        session.pending_phish = body
+        session.phish_action = "request_payment"
+        return (
+            "Phish Agent: deep investigation queued. Price: 0.005 testnet FET (about half a US cent) per email. "
+            "After payment: header forensics, link and attachment extraction, lure/sentiment analysis, and threat-intel "
+            "enrichment of every URL, domain and hash.",
+            False,
+        )
+    if lowered.startswith("scan repo ") or lowered.startswith("check repo "):
+        return _vuln.scan_repo(raw.split(maxsplit=2)[2]), True
+    target = _github_target(raw)
+    if target:
+        return _vuln.scan_repo(target), True
+    from bluedesk.skills.phish_analysis import looks_like_email
+
+    if lowered.startswith("analyze email") or lowered.startswith("phish "):
+        body = raw.split(maxsplit=1)[1] if lowered.startswith("phish ") else raw[len("analyze email"):]
+        return _phish.analyze(body.strip()) + _PHISH_UPSELL, True
+    if "\n" in raw and looks_like_email(raw):
+        return _phish.analyze(raw) + _PHISH_UPSELL, True
+    return None
+
+
+_PHISH_UPSELL = "\nFull investigation with VirusTotal / urlscan.io / abuse.ch enrichment: 'phish scan <email>' (0.005 testnet FET)."
+
+
 def _intel_ioc(raw: str) -> str:
     lowered = raw.lower()
     for prefix in ("threat intel", "intel"):
@@ -339,7 +414,14 @@ AGENTVERSE_DESCRIPTION = (
     "BlueDesk security desk: catches malicious npm pins (Sept 2025 debug/chalk compromise) and opens the pin PR, "
     "flags phishing links and emails, statically checks fake job-test repos, and runs consent-gated scans."
 )
-STARTER_PROMPTS = ["help", "check express", "check email", "scan repo"]
+STARTER_PROMPTS = [
+    "help",
+    "full audit Apurvashelar/kyuto-prod I am authorized to test this target",
+    "check email",
+    "phish scan sample",
+    "scan repo",
+    "intel debug@4.4.2",
+]
 
 
 def register_with_agentverse() -> bool:
@@ -391,6 +473,58 @@ def load_deep_scan(sender: str, session: Session, storage) -> None:
         session.deep_task_status = str(status)
 
 
+async def maybe_request_phish_scan(ctx: Context, sender: str, session: Session) -> None:
+    if session.phish_action != "request_payment" or not session.pending_phish:
+        return
+    body = session.pending_phish
+    session.phish_action = ""
+    session.pending_phish = ""
+    from bluedesk.payment import request_service_payment
+
+    await request_service_payment(ctx, sender, "phish_deep_scan", {"raw": body[:200_000]})
+
+
+async def run_full_audit(ctx: Context, sender: str, session: Session) -> None:
+    import asyncio
+
+    from bluedesk.orchestrator import run_audit
+
+    if not session.audit_target:
+        return
+    steps = run_audit(session.audit_target, session.audit_consent)
+    session.audit_target = ""
+    session.audit_consent = False
+    sentinel = object()
+    while True:
+        message = await asyncio.to_thread(next, steps, sentinel)
+        if message is sentinel:
+            break
+        await ctx.send(sender, create_text_chat(message))
+
+
+async def _on_phish_paid(ctx: Context, sender: str, payload: dict) -> None:
+    import asyncio
+
+    from bluedesk.orchestrator import phish_paid_report
+
+    await ctx.send(sender, create_text_chat("Phish Agent: payment verified. Investigating: headers, links, attachments, lure analysis, threat intel..."))
+    report = await asyncio.to_thread(phish_paid_report, str(payload.get("raw") or ""))
+    await ctx.send(sender, create_text_chat(report, end_session=True))
+
+
+def register_paid_services() -> None:
+    from bluedesk.payment import PaidService, register_service
+
+    register_service(
+        PaidService(
+            name="phish_deep_scan",
+            amount_fet=os.environ.get("PHISH_FET_AMOUNT", "0.005"),
+            description="Phish Agent deep email investigation: 0.005 testnet FET (about half a US cent) per email",
+            on_paid=_on_phish_paid,
+        )
+    )
+
+
 async def maybe_request_deep_scan(ctx: Context, sender: str, session: Session) -> None:
     if session.deep_action != "request_payment":
         return
@@ -423,9 +557,21 @@ async def on_chat(ctx: Context, sender: str, msg: ChatMessage):
     text = " ".join(item.text for item in msg.content if getattr(item, "type", None) == "text")
     session = _sessions.setdefault(sender, Session())
     load_deep_scan(sender, session, ctx.storage)
-    reply, end = handle_text(session, text)
+    import asyncio
+
+    try:
+        reply, end = await asyncio.wait_for(asyncio.to_thread(handle_text, session, text), timeout=60)
+    except asyncio.TimeoutError:
+        reply, end = "Lead Agent: that took longer than 60 seconds. Try again in a minute.", True
+    except Exception as exc:  # the chat must always get an answer
+        ctx.logger.exception("handle_text failed")
+        reply, end = f"Lead Agent: something failed while handling that ({type(exc).__name__}). Try 'help'.", True
     await maybe_request_deep_scan(ctx, sender, session)
-    await ctx.send(sender, create_text_chat(reply, end_session=end))
+    await maybe_request_phish_scan(ctx, sender, session)
+    audit = bool(session.audit_target)
+    await ctx.send(sender, create_text_chat(reply, end_session=end and not audit))
+    if audit:
+        await run_full_audit(ctx, sender, session)
 
 
 @chat_proto.on_message(ChatAcknowledgement)
@@ -438,6 +584,7 @@ def main() -> None:
 
     agent = build_agent()
     register(agent)
+    register_paid_services()
     set_agent_wallet(agent.wallet)
 
     @agent.on_event("startup")
