@@ -7,7 +7,7 @@
 
 # BlueDesk Lead Agent
 
-BlueDesk is a security team you talk to in one chat. Message Lead Agent in ASI:One or on Agentverse. It routes your request to five specialist roles: Vuln Agent flags a known-malicious npm pin, Review Agent re-checks the file, Patch Agent opens the pin pull request, Phish Agent gives a verdict on a link or email, and OffSec Agent runs a consent-gated connectivity check on an allowlisted host.
+BlueDesk is a security team you talk to in one chat. Message Lead Agent in ASI:One or on Agentverse. It routes your request across seven roles: Vuln Agent flags a known-malicious npm pin, Review Agent re-checks the file, Patch Agent opens the pin pull request, Phish Agent gives a verdict on a link or email, Threat Intel Agent looks up an indicator, and OffSec Agent runs a consent-gated connectivity check on an allowlisted host.
 
 Lead (`bluedesk-lead`) and the OffSec worker (`bluedesk-offsec`, `agent1q2la8gcxfw5d3q8zq78es7fxvysuxwanyukugqcgqxs4kdy9scl3zlkd892`) are both registered. Vuln, Review, Patch, and Phish run inside Lead.
 

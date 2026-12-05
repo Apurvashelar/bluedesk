@@ -19,6 +19,7 @@ from bluedesk.phish import Phish  # noqa: E402
 from bluedesk.patch import Patch  # noqa: E402
 from bluedesk.payment import build_request  # noqa: E402
 from bluedesk.offsec import OffSec  # noqa: E402
+from bluedesk.intel import Intel  # noqa: E402
 from bluedesk.vuln import Vuln  # noqa: E402
 from bluedesk.github_pr import GitHubConfigError, config, express_repo  # noqa: E402
 from bluedesk.logic import reset_scan_limits  # noqa: E402
@@ -41,8 +42,8 @@ class _JsonBody:
 class LeadPathTest(unittest.TestCase):
     def test_locked_names(self):
         self.assertEqual(
-            [NAME, Vuln.name, Patch.name, Review.name, Phish.name, OffSec.name],
-            ["Lead Agent", "Vuln Agent", "Patch Agent", "Review Agent", "Phish Agent", "OffSec Agent"],
+            [NAME, Vuln.name, Patch.name, Review.name, Phish.name, OffSec.name, Intel.name],
+            ["Lead Agent", "Vuln Agent", "Patch Agent", "Review Agent", "Phish Agent", "OffSec Agent", "Threat Intel Agent"],
         )
         self.assertIn("Vuln Agent", GREETING)
         self.assertIn("OffSec Agent", GREETING)

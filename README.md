@@ -17,7 +17,7 @@ Built at the SJSU Fetch-a-thon 2026 for the Best Use of Fetch.ai track.
 
 ## Agents
 
-BlueDesk has six roles behind one registered uAgents agent. The Lead Agent is the one you chat with. The specialists run in its process, and the paid deep scan goes to a separate OffSec worker agent.
+BlueDesk has seven roles behind one registered uAgents agent. The Lead Agent is the one you chat with. The specialists run in its process, and the paid deep scan goes to a separate OffSec worker agent.
 
 | Agent | What it does |
 |---|---|
@@ -26,6 +26,7 @@ BlueDesk has six roles behind one registered uAgents agent. The Lead Agent is th
 | Review Agent | Re-checks the pinned `package.json` before merge. |
 | Patch Agent | Opens the pull request that pins the safe version. |
 | Phish Agent | Gives a verdict on a link or an email. |
+| Threat Intel Agent | Looks up an npm version, URL, domain, IP, or hash against OSV and BlueDesk's IOC set, and defangs what it prints. |
 | OffSec Agent | Runs a free connectivity check on allowlisted hosts after consent. A paid `deep scan` requests 0.1 FET on the Dorado testnet, checks the payment, and hands the job to the OffSec worker (`agent1q2la8gcxfw5d3q8zq78es7fxvysuxwanyukugqcgqxs4kdy9scl3zlkd892`) for an ARTEX assessment. |
 
 ## Demos

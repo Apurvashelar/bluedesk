@@ -25,6 +25,7 @@ from bluedesk.github_pr import EXPRESS_BASE, EXPRESS_BRANCH, express_repo
 from bluedesk.logic import ArtexError, artex_findings_report, deep_scan_host, plan_commits
 from bluedesk.patch import Patch
 from bluedesk.offsec import OffSec
+from bluedesk.intel import Intel
 from bluedesk.vuln import Vuln
 
 NAME = "Lead Agent"
@@ -36,8 +37,9 @@ REPO_FIXTURE = ROOT / "tests" / "fixtures" / "react-fe-exam" / ".vscode" / "task
 EMAIL_FIXTURE = ROOT / "tests" / "fixtures" / "verify-account.eml"
 GREETING = (
     "Lead Agent here. Vuln Agent checks the npm pins, Review Agent re-checks them, Patch Agent opens the pull request, "
-    "Phish Agent reads a link or the report inbox, and OffSec Agent scans only an allowlisted host after consent. "
-    "Say 'scan repo' for the static tasks.json check, or 'check email' for the phishing fixture."
+    "Phish Agent reads a link or the report inbox, Threat Intel Agent looks up an indicator, "
+    "and OffSec Agent scans only an allowlisted host after consent. "
+    "Say 'scan repo' for the static tasks.json check, 'check email' for the phishing fixture, or 'intel debug@4.4.2'."
 )
 
 chat_proto = Protocol(spec=chat_protocol_spec)
@@ -45,6 +47,7 @@ _vuln = Vuln()
 _review = Review()
 _patch = Patch()
 _phish = Phish()
+_intel = Intel()
 _offsec = OffSec()
 
 
@@ -73,7 +76,7 @@ def _other_command(lowered: str) -> bool:
         return True
     if "check" in lowered and ("fixture" in lowered or "package" in lowered):
         return True
-    if lowered.startswith("deep scan"):
+    if lowered.startswith("deep scan") or lowered.startswith("threat intel") or lowered.startswith("intel"):
         return True
     if "http://" in lowered or "https://" in lowered:
         return True
@@ -175,6 +178,8 @@ def handle_text(session: Session, text: str) -> tuple[str, bool]:
         return prefix + _vuln.report_source(files), True
     if "email" in lowered and "check" in lowered:
         return prefix + _phish.report_email(EMAIL_FIXTURE.read_text()), True
+    if lowered.startswith("threat intel") or lowered.startswith("intel"):
+        return prefix + _intel.lookup(_intel_ioc(raw)), True
     if lowered in {"check express", "check express fixture"}:
         session.package = load_express_package()
         session.stage = "await_yes"
@@ -183,6 +188,7 @@ def handle_text(session: Session, text: str) -> tuple[str, bool]:
             prefix
             + "Lead Agent: asking Vuln Agent about the Express fork.\n"
             + _vuln.report(session.package)
+            + _intel_for_pins(session.package)
             + "\nReply yes and Patch Agent will pin debug to 4.4.1. Review Agent re-checks after the pin.",
             False,
         )
@@ -194,6 +200,7 @@ def handle_text(session: Session, text: str) -> tuple[str, bool]:
             prefix
             + "Lead Agent: asking Vuln Agent.\n"
             + _vuln.report(session.package)
+            + _intel_for_pins(session.package)
             + "\nReply yes and Patch Agent will open the pull request. Review Agent runs between the two commits.",
             False,
         )
@@ -268,6 +275,22 @@ def handle_text(session: Session, text: str) -> tuple[str, bool]:
     if "http://" in lowered or "https://" in lowered:
         return prefix + _phish.report(raw), True
     return prefix + GREETING, False
+
+
+def _intel_ioc(raw: str) -> str:
+    lowered = raw.lower()
+    for prefix in ("threat intel", "intel"):
+        if lowered.startswith(prefix):
+            return raw[len(prefix) :].strip()
+    return ""
+
+
+def _intel_for_pins(package: dict) -> str:
+    pins = _vuln.classify(package)
+    if not pins:
+        return ""
+    pin = pins[0]
+    return "\n" + _intel.lookup(f"{pin.package}@{pin.from_version}")
 
 
 def agent_seed() -> str:
