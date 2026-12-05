@@ -10,6 +10,8 @@ from pathlib import Path
 from uagents import Agent, Context, Model, Protocol
 
 from bluedesk.logic import (
+    artex_approve_targets,
+    artex_resume,
     ArtexError,
     artex_findings_report,
     artex_start,
@@ -19,7 +21,7 @@ from bluedesk.logic import (
 
 NAME = "bluedesk-offsec"
 ROOT = Path(__file__).resolve().parents[1]
-_POLL_SECONDS = 60
+_POLL_SECONDS = 20
 _background: set[asyncio.Task] = set()
 
 
@@ -75,9 +77,14 @@ async def _poll_findings(ctx: Context, sender: str, msg: DeepScanRequest, task_i
     deadline = time.monotonic() + _report_window_seconds()
     text = f"OffSec Agent: ARTEX task {task_id} status unknown."
     while True:
+        decided = await asyncio.to_thread(artex_approve_targets, task_id)
+        if decided:
+            ctx.logger.info("ARTEX target gate for task %s: %s", task_id, ", ".join(decided))
         try:
             # Export titles (with severity) are tried first inside artex_findings_report.
             status, text = artex_findings_report(task_id)
+            if decided and str(status).lower() == "paused":
+                await asyncio.to_thread(artex_resume, task_id)
         except ArtexError as exc:
             status = ""
             text = f"OffSec Agent: {exc}"

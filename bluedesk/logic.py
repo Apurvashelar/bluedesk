@@ -580,6 +580,47 @@ def artex_start(host: str) -> str:
     return task_id
 
 
+_TARGET_IN_REASON = re.compile(r"Target ([A-Za-z0-9.-]+)(?::\d+)? is not approved")
+
+
+def artex_approve_targets(task_id: str) -> list[str]:
+    """Answer ARTEX's target gate for one task: allow only BlueDesk's paid, consented deep-scan hosts.
+
+    ARTEX holds a task until each target is approved. The worker approves a pending target request only
+    when its host passes deep_scan_host (the same allowlist Lead enforced before taking payment) and denies
+    any other host. Returns "allowed host" / "denied host" lines. Never raises.
+    """
+    decided: list[str] = []
+    try:
+        token = _bearer()
+        _code, payload = _raw_request("GET", "/api/intercept/pending", None, token)
+        items = payload.get("pending", []) if isinstance(payload, dict) else []
+        for item in items:
+            if not isinstance(item, dict) or str(item.get("task_id")) != str(task_id):
+                continue
+            if item.get("decision_source") != "target":
+                continue
+            tool_input = item.get("tool_input") if isinstance(item.get("tool_input"), dict) else {}
+            raw = str(tool_input.get("url") or tool_input.get("host") or tool_input.get("target") or "")
+            match = _TARGET_IN_REASON.search(str(item.get("reason") or ""))
+            host = _host(raw) if raw else (match.group(1) if match else "")
+            allowed = bool(host) and bool(deep_scan_host(host))
+            decision = "allowed" if allowed else "denied"
+            _raw_request("POST", f"/api/intercept/pending/{item.get('id')}/decide", {"decision": decision}, token)
+            decided.append(f"{decision} {host or '(unknown)'}")
+    except Exception:
+        return decided
+    return decided
+
+
+def artex_resume(task_id: str) -> None:
+    """Ask ARTEX to resume a paused task. Never raises."""
+    try:
+        _raw_request("POST", f"/api/tasks/{task_id}/control", {"action": "resume"}, _bearer())
+    except Exception:
+        return
+
+
 def artex_findings_report(task_id: str) -> tuple[str, str]:
     """Status, severity counts, and the top 5 titles. Raises ArtexError, never a raw HTTP error."""
     if not _TASK_ID_RE.fullmatch(task_id or ""):

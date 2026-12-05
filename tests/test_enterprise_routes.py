@@ -148,3 +148,35 @@ class ReportInboxTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ArtexTargetGateTest(unittest.TestCase):
+    def test_only_allowlisted_targets_are_approved(self):
+        from bluedesk import logic
+
+        pending = {"pending": [
+            {"id": 1, "task_id": "7", "decision_source": "target", "tool_input": {"url": "https://kyuto.apurvashelar.me"}},
+            {"id": 2, "task_id": "7", "decision_source": "target", "tool_input": {}, "reason": "Target evil.example:443 is not approved for task 7."},
+            {"id": 3, "task_id": "8", "decision_source": "target", "tool_input": {"url": "https://kyuto.apurvashelar.me"}},
+            {"id": 4, "task_id": "7", "decision_source": "rule", "tool_input": {"url": "https://kyuto.apurvashelar.me"}},
+        ]}
+        calls = []
+
+        def fake(method, path, body, token, query=None):
+            calls.append((method, path, body))
+            return 200, (pending if method == "GET" else {})
+
+        with mock.patch.object(logic, "_bearer", return_value="t"), mock.patch.object(logic, "_raw_request", side_effect=fake):
+            decided = logic.artex_approve_targets("7")
+        self.assertEqual(decided, ["allowed kyuto.apurvashelar.me", "denied evil.example"])
+        posts = [(p, b) for m, p, b in calls if m == "POST"]
+        self.assertEqual(posts, [
+            ("/api/intercept/pending/1/decide", {"decision": "allowed"}),
+            ("/api/intercept/pending/2/decide", {"decision": "denied"}),
+        ])
+
+    def test_never_raises(self):
+        from bluedesk import logic
+
+        with mock.patch.object(logic, "_bearer", side_effect=RuntimeError("down")):
+            self.assertEqual(logic.artex_approve_targets("1"), [])
