@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 
 from bluedesk import github_pr as gh
 from bluedesk.github_pr import GitHubConfigError, GitHubError, open_pin_pr
+from bluedesk.skills import patch_plan
 from bluedesk.skills.remediation import (
     RemediationPlan,
     advisory_url,
@@ -70,17 +71,27 @@ class Patch:
         return f"{self.name}: opened the pin PR: {url}"
 
     def open_remediation_pr(
-        self, repo: str, base: str = "", findings: list[dict] | None = None
+        self, repo: str, base: str = "", findings: list[dict] | None = None, *, dry_run: bool = False
     ) -> PatchResult:
-        """Open (or refresh) the security PR for ``repo``. Never raises."""
+        """Open (or refresh) the security PR for ``repo``. Never raises.
+
+        ``dry_run=True`` reads the repository and returns the full remediation
+        plan (``message``) and diff without any write to GitHub.
+        """
         branch = gh.REMEDIATION_BRANCH
         try:
-            return self._remediate(repo, base, findings, branch)
+            return self._remediate(repo, base, findings, branch, dry_run)
         except Exception as exc:  # noqa: BLE001 - chat agents must not crash
             text = _scrub(str(exc))
             return PatchResult(False, branch=branch, message=f"{self.name}: could not open the PR on {repo}: {text}")
 
-    def _remediate(self, repo: str, base: str, findings: list[dict] | None, branch: str) -> PatchResult:
+    def plan(self, repo: str, findings: list[dict] | None = None, base: str = "") -> PatchResult:
+        """Read-only: the remediation plan for ``repo`` as a chat reply. Never writes to GitHub."""
+        return self.open_remediation_pr(repo, base, findings, dry_run=True)
+
+    def _remediate(
+        self, repo: str, base: str, findings: list[dict] | None, branch: str, dry_run: bool = False
+    ) -> PatchResult:
         owner, name = gh.split_repo(repo)
         full = f"{owner}/{name}"
         token = gh.env_token()
@@ -91,7 +102,10 @@ class Patch:
         pkg, _pkg_sha, pkg_text = gh.read_json(token, owner, name, "package.json", base)
         if pkg is None:
             return PatchResult(False, branch=branch, message=f"{self.name}: {full}@{base} has no package.json, nothing to pin.")
-        plan = plan_remediation(pkg, findings)
+        meta = _plan_meta(pkg, findings, full)
+        plan = plan_remediation(pkg, _with_selected_fixes(findings, meta))
+        if plan.empty and dry_run and meta["unresolved"]:
+            return PatchResult(True, branch=branch, message=meta["text"])
         if plan.empty:
             msg = f"{self.name}: `{full}@{base}` has no known-malicious npm pins, so no PR needed."
             if token:
@@ -100,8 +114,9 @@ class Patch:
                     msg += f" Open BlueDesk PR: {existing.get('html_url')}"
             return PatchResult(True, branch=branch, message=msg)
 
-        new_pkg_text = dump_json(plan.patched)
         lock, _lock_sha, lock_text = gh.read_json(token, owner, name, LOCKFILE, base)
+        meta = _attach_lock(meta, plan, pkg, lock)
+        new_pkg_text = dump_json(plan.patched)
         new_lock_text, lock_notes = None, []
         if lock is not None:
             new_lock, lock_notes = patch_lockfile(lock, plan.pins, lookup=registry_dist)
@@ -111,10 +126,22 @@ class Patch:
         diff = unified_diff("package.json", pkg_text or "", new_pkg_text)
         if new_lock_text:
             diff += unified_diff(LOCKFILE, lock_text or "", new_lock_text)
+        info = {p["name"]: p for p in meta["pins"]}
         pins = [
-            {"name": p.name, "from": p.from_version, "to": p.to_version, "ids": list(p.ids)} for p in plan.pins
+            {"name": p.name, "from": p.from_version, "to": p.to_version, "ids": list(p.ids),
+             "change_type": info.get(p.name, {}).get("change_type", ""),
+             "confidence": info.get(p.name, {}).get("confidence", "")}
+            for p in plan.pins
         ]
         summary = _pin_summary(plan)
+
+        if dry_run:
+            text = meta["text"]
+            existing = gh.open_pull_for(token, owner, name, branch) if token else None
+            if existing:
+                text += f"\n- Open BlueDesk PR with this fix: {existing.get('html_url')}"
+            return PatchResult(True, str((existing or {}).get("html_url") or ""), int((existing or {}).get("number") or 0),
+                               branch, text, diff, pins)
 
         if not token:
             return PatchResult(
@@ -129,7 +156,7 @@ class Patch:
             )
 
         title = pr_title(plan.pins)
-        body = pr_body(plan, files, lock_notes)
+        body = pr_body(plan, files, lock_notes, meta)
         existing = gh.open_pull_for(token, owner, name, branch)
         if existing is None:
             base_head = gh.branch_sha(token, owner, name, base)
@@ -166,6 +193,12 @@ class Patch:
             raise
         url = pull.get("html_url", "")
         number = int(pull.get("number") or 0)
+        if meta.get("breaking") and number:
+            try:
+                gh._request("POST", f"/repos/{owner}/{name}/issues/{number}/labels", token,
+                            {"labels": [patch_plan.BREAKING_LABEL]})
+            except Exception:  # noqa: BLE001 - a missing label never fails the PR
+                pass
         return PatchResult(
             True,
             url,
@@ -191,6 +224,71 @@ class Patch:
             gh.put_file(token, owner, name, path, text, message, branch, sha)
             changed = True
         return changed
+
+
+def _plan_meta(pkg: dict, findings: list[dict] | None, slug: str) -> dict:
+    """Renovate-style plan (versions, links, confidence) for every flagged pin. Read-only, fail soft."""
+    rows, seen = [], set()
+    known = [{"name": p.name, "exact_version": p.from_version, "advisories": list(p.ids), "malicious": True}
+             for p in plan_remediation(pkg).pins]
+    installed = _exact_installed(pkg)
+    for row in known + [r for r in findings or [] if isinstance(r, dict)]:
+        name = str(row.get("name") or row.get("package") or "")
+        version = str(row.get("exact_version") or row.get("from") or row.get("version") or "")
+        if not name or (name, version) in seen or installed.get(name, {}).get("version") != version:
+            continue
+        seen.add((name, version))
+        rows.append(dict(row, field=row.get("field") or installed[name]["field"]))
+    try:
+        return patch_plan.plan_remediation(rows, online=True, manifest=pkg, budget_s=6.0, slug=slug)
+    except Exception:  # noqa: BLE001 - the planner only enriches; never block the fix on it
+        return patch_plan.plan_remediation(rows, online=False, manifest=pkg, slug=slug)
+
+
+def _exact_installed(pkg: dict) -> dict[str, dict]:
+    from bluedesk.skills.remediation import DEP_BLOCKS, is_exact
+
+    out: dict[str, dict] = {}
+    for block in DEP_BLOCKS:
+        deps = pkg.get(block) if isinstance(pkg, dict) else None
+        if isinstance(deps, dict):
+            for dep, spec in deps.items():
+                if is_exact(spec) and dep not in out:
+                    out[dep] = {"version": spec.strip().lstrip("=v"), "field": block}
+    return out
+
+
+def _with_selected_fixes(findings: list[dict] | None, meta: dict) -> list[dict]:
+    """Findings with ``fix`` set to the planner's chosen exact version (the local table still wins)."""
+    chosen = {(p["name"], p["from"]): p for p in meta.get("pins", [])}
+    out = []
+    for row in findings or []:
+        if not isinstance(row, dict):
+            continue
+        key = (str(row.get("name") or row.get("package") or ""),
+               str(row.get("exact_version") or row.get("from") or row.get("version") or ""))
+        pick = chosen.get(key)
+        out.append(dict(row, fix=pick["to"]) if pick else row)
+    return out
+
+
+def _attach_lock(meta: dict, plan: RemediationPlan, pkg: dict, lock: dict | None) -> dict:
+    """Add lockfile entries and npm overrides (transitive copies only) for the final pins."""
+    final = {p.name: p for p in plan.pins}
+    pins = [dict(p, to=final[p["name"]].to_version) for p in meta.get("pins", []) if p["name"] in final]
+    overrides = patch_plan.overrides_for(pins, lock, pkg) if lock is not None else {}
+    if overrides:
+        current = plan.patched.get("overrides")
+        merged = dict(current) if isinstance(current, dict) else {}
+        for key, value in overrides.items():
+            merged.setdefault(key, value)
+        plan.patched["overrides"] = merged
+    meta = dict(meta, overrides=overrides,
+                lockfile={"present": lock is not None,
+                          "entries": {p["name"]: patch_plan.lock_occurrences(lock, p["name"], p["from"]) for p in pins}
+                          if lock is not None else {}})
+    meta["text"] = patch_plan.format_plan(meta)
+    return meta
 
 
 def _same_json(a: str, b: str) -> bool:

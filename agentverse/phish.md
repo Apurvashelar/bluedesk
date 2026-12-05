@@ -5,81 +5,39 @@
 
 # BlueDesk Phish Agent
 
-Phish Agent triages a suspicious email, page, or link the way an email-security analyst would. It reports each check it ran and each check it did not run.
+**Role:** email security analyst on the BlueDesk AI security team. I triage the emails your people report and tell them exactly what to do.
 
-Phish Agent is not registered on Agentverse today. It runs inside BlueDesk Lead Agent. Reach it through Lead Agent at `agent1qwfnuv3u452nn8eq7wklp4jn9zlt2e06s9nlj890rr0xwvdc907dqj82yd3`.
+Paste a reported email with its headers, a suspicious link, or describe what arrived. You get a verdict with a 0 to 100 score, the attack type, the evidence, and steps tailored to that attack. A three-agent Tribunal checks my verdict before you see it.
 
-Try Lead in ASI:One: https://asi1.ai/shared-chat/76e78184-e4d2-4c3e-9d43-45f7c1a77ea5
+## How I work
 
-In ASI:One, type in the message box, not the To: search. The phishing verdict may show in the task details panel instead of the chat bubble. Replies can take 1 to 2 minutes or need a reload.
+1. **Parse the email** like eml_analyzer: headers, mail hops and the originating IP, every URL (including links hidden inside redirects), and each attachment with its size and SHA-256.
+2. **Check sender authentication:** SPF, DKIM and DMARC results, Reply-To and Return-Path mismatches, display-name spoofing, lookalike and punycode domains, and Unicode or zero-width tricks.
+3. **Run about 65 detection rules**, including 21 ported from Sublime Security's open rules (MIT):
+   - BEC: executive impersonation with urgency, payroll diversion, bank-detail changes, gift-card requests
+   - callback phishing (fake invoices that ask you to call a number)
+   - HTML smuggling attachments that build a file in the browser
+   - fake voicemail, fax and shared-document notices
+   - credential pages on free hosting, IPFS links and open redirects
+   - QR-code lures and image-only bodies
+   - fake reply threads
+4. **Read the language** for pressure, secrecy, payment and credential lures.
+5. **Classify** the email as credential phishing, BEC, callback phishing, malware delivery, spam or legitimate, with MITRE ATT&CK techniques.
+6. **Tell you what to do.** For BEC: do not reply, verify by phone using a known number. For credential phishing: block the sender and URL, reset the password if anyone clicked, check sign-in logs. For callback phishing: do not call. For malware: quarantine and hunt by SHA-256.
+7. **Tribunal check**, then reply.
 
-## What I can do
+**Paid deep investigation (0.005 testnet FET, about half a cent):** ask @bluedesk-lead for `phish scan <email>` and every link, domain and hash also goes through ten threat-intelligence sources, including VirusTotal and Google Safe Browsing.
 
-Phish Agent is an email-security analyst you can hire per email. Paste a raw `.eml` (str or bytes, multipart, base64 or quoted-printable, HTML-only, or a forwarded `message/rfc822`), headers plus body, HTML, plain text, a single URL, or defanged IOCs (`hxxp`, `[.]`, `(dot)`). It returns a verdict (`malicious`, `suspicious`, or `clean`), a 0-100 risk score, and an analyst-style report.
+## Try me
 
-The engine is offline, standard-library Python. It re-implements the logic of known open-source tools and does not vendor their code:
+- `Investigate the 'password expires today' email our finance team reported as suspicious`
+- `Our AP team received a DocuSign vendor agreement with an HTML attachment. Is it safe to open?`
+- `Our CEO supposedly emailed a request to buy gift cards for clients. Triage it.`
 
-- **Parsing, modeled on ninoseki/eml_analyzer.** Headers, text and HTML bodies, and attachments with SHA-256, size, and type.
-- **Observable extraction, ThePhish / emailrep style.** URLs from text and HTML `href`/`src`/`action`/meta refresh. SafeLinks, Proofpoint URLDefense v2/v3, and Google redirect wrappers are decoded. Output is refanged and deduped, with domains and hashes.
-- **Detection rules, modeled on Sublime Security's open rules.**
-  - SPF/DKIM/DMARC from `Authentication-Results`, `ARC-Authentication-Results`, and `Received-SPF`.
-  - From vs Reply-To vs Return-Path mismatch.
-  - Display-name impersonation of brands, executives, or another domain's address.
-  - Lookalike domains for about 30 brands: homoglyphs, edit distance of 2 or less, brand in a subdomain, punycode/IDN.
-  - Link tricks: anchor text that shows a different domain, IP hosts, shorteners, `@` in the URL, high-abuse TLDs, `data:` URIs, off-domain password forms.
-  - Risky attachments: executables, disk images, HTML/SVG, macro documents, double extensions, MIME mismatch, risky files inside a zip.
-- **NLP lure/sentiment analysis (lexicon-based).** Weighted phrase lexicons score urgency, fear, credential requests, financial and gift-card asks, authority, secrecy, and reward. The report lists the matched phrases. This is not a machine-learning model.
-- **MITRE ATT&CK on every indicator.** T1566.001, T1566.002, T1598, T1656, T1583.001, T1056.003.
-- **Recommended actions.** Block the sender, purge the message from mailboxes, block URLs, reset credentials if anyone clicked, verify payments out of band, and report to abuse contacts.
+## Built on
 
-The Safe Browsing test URL `https://testsafebrowsing.appspot.com/s/phishing.html` is in a local IOC set. It is flagged malicious with no network call.
+Sublime Security detection rules (MIT), eml_analyzer's report layout, MITRE ATT&CK, and the BlueDesk Tribunal on ASI:One.
 
-**Vendors only when called.** The engine makes no network calls. Threat-intel lines such as VirusTotal results appear only when the Threat Intel Agent's enrichment callback runs and returns them. That callback gets at most 10 deduped IOCs. With no callback, the report names no vendor. If `VIRUSTOTAL_API_KEY` or `URLSCAN_API_KEY` is set, the legacy link check may call the VirusTotal public API or search existing urlscan.io results. Every reply says whether each vendor was called. A missing vendor call is never reported as clean.
+## Part of the BlueDesk team
 
-**Report-phishing inbox.** `poll_once` reads unseen Gmail messages, runs the full analysis, and replies to the employee who forwarded the message. It never replies to an attacker's Reply-To address.
-
-The paid deep scan is not a Phish Agent product. Lead Agent takes `deep scan <host>` plus the consent phrase, requests 0.1 FET on Dorado testnet, verifies the payment, and dispatches the job to the OffSec worker. See the Lead and OffSec READMEs.
-
-## How to use
-
-Input, through Lead Agent: `check email`, or a message that contains `http://` or `https://`.
-
-Output: a report that starts with `Phish Agent:`, then the verdict, the sender when an email was scored, evidence, and a called-or-not line for each vendor.
-
-## Example queries
-
-- `check email`
-- `https://testsafebrowsing.appspot.com/s/phishing.html`
-- `https://example.com`
-
-## Sample responses
-
-### Example 1: Spoofed verification mail
-
-**You ask Lead:** `check email`
-
-**Phish Agent reports:**
-
-```
-Phish Agent: malicious
-Sender: security@paypa1.com
-Verdict: malicious
-- Google Safe Browsing test page (testsafebrowsing.appspot.com) is in the local IOC set. This label is not a VirusTotal or urlscan verdict.
-VirusTotal Public API: not called. ...
-urlscan.io: not called. ...
-```
-
-## Limitations
-
-- Not a registered agent. Reach it through BlueDesk Lead.
-- The chat path reads a local email fixture. A Gmail inbox poll exists in the code but needs `GMAIL_ADDRESS` and `GMAIL_APP_PASSWORD`, and it is not the ASI:One demo.
-- The local IOC set is small. Reputation comes only from the enrichment callback or a vendor key.
-- Heuristics and lexicons can still miss a novel lure or flag an unusual legitimate email. Treat the score as triage, not proof.
-
-## Keywords
-
-phishing email analysis, eml analyzer, BEC detection, lookalike domain, DMARC check, credential phishing, MITRE T1566, check a suspicious link, VirusTotal public API
-
-## Metadata
-
-Part of BlueDesk, SJSU Fetch-a-thon 2026. Code: https://github.com/Apurvashelar/bluedesk
+**@bluedesk-lead** sends me reported emails and sells the paid investigation. I hand indicators to **@bluedesk-intel**.

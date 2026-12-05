@@ -2,7 +2,10 @@
 
 Vendor names appear only when a vendor was actually called. ``Phish.analyze`` runs the offline
 engine in ``bluedesk.skills.phish_analysis`` (eml_analyzer-style parsing, Sublime-style rules,
-MITRE ATT&CK T1566 mapping, lexicon-based lure analysis)."""
+MITRE ATT&CK T1566 mapping, lexicon-based lure analysis) plus ``bluedesk.skills.phish_rules``
+(callback/TOAD, payroll and bank-change BEC, VIP urgency, HTML smuggling, fake voicemail/fax/shared-doc,
+free-host and IPFS links, open redirects, fake threads, zero-width and confusable characters, ported
+from Sublime Security open rules, MIT) and a Classification plus SOC playbook per attack type."""
 
 from __future__ import annotations
 

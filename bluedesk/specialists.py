@@ -32,6 +32,10 @@ _REPO_REF = re.compile(r"(?:https?://)?(?:www\.)?github\.com/[\w.-]+/[\w.-]+|\b[
 _PR_REF = re.compile(r"github\.com/([\w.-]+)/([\w.-]+)/pull/(\d+)|\b([\w.-]+)/([\w.-]+)#(\d+)\b")
 _PR_PHRASE = re.compile(r"(?:pull request|PR)\s*#?(\d+)\s+(?:on|in|of|for)\s+(?:https?://github\.com/)?([\w.-]+)/([\w.-]+)", re.I)
 _PHISH_SAMPLES = (
+    (("direct-deposit", "direct deposit", "payroll", "bank details", "bank account"), "advanced/payroll_change_bec.eml"),
+    (("call a number", "call the number", "phone number", "callback", "renewal invoice"), "advanced/callback_invoice.eml"),
+    (("voicemail",), "advanced/fake_voicemail.eml"),
+    (("auto-download", "downloads a file", "smuggl"), "advanced/html_smuggling_attachment.eml"),
     (("docusign", "vendor agreement", "invoice", "html attachment"), "docusign_html_attachment.eml"),
     (("ceo", "gift card", "wire transfer", "executive"), "ceo_giftcard_bec.eml"),
     (("newsletter", "legitimate", "marketing"), "clean_newsletter.eml"),
@@ -143,9 +147,19 @@ def _intel(text: str) -> str:
     if raw.lower() in {"", "hi", "hello", "help", "start"}:
         return INTEL_HELP
     iocs = extract_iocs(raw)
+    if "\n" in raw.strip() or len(iocs) > 1:
+        # A pasted alert or log: triage every indicator in one table, like a SOC analyst.
+        try:
+            from bluedesk.skills.intel_bulk import enrich_text
+
+            table = enrich_text(raw)
+            if table:
+                return table
+        except Exception:
+            pass
     if not iocs:
         return INTEL_HELP
-    return "\n\n".join(format_intel(enrich_one(ioc, budget_s=10.0)) for ioc in iocs)
+    return "\n\n".join(format_intel(enrich_one(ioc, budget_s=10.0)) for ioc in iocs[:1])
 
 
 def _patch(text: str) -> str:
@@ -158,6 +172,15 @@ def _patch(text: str) -> str:
     vuln_text = _step_vuln(state)
     if str(getattr(state.report, "verdict", "")).upper() == "ERROR":
         return vuln_text
+    wants_pr = any(word in (text or "").lower() for word in ("open", "create", "raise", "submit"))
+    if state.flagged and state.owner and not wants_pr:
+        # "Plan ..." and questions get the full read-only plan; only an explicit request opens or updates a PR.
+        from bluedesk.patch import Patch
+
+        try:
+            return Patch().plan(f"{state.owner}/{state.repo}", findings=state.flagged).message
+        except Exception:
+            pass
     return _step_patch(state)
 
 
@@ -191,8 +214,9 @@ PHISH_HELP = (
 )
 INTEL_HELP = (
     "**BlueDesk Threat Intel Agent: threat intelligence**\n"
-    "Send an indicator from your logs: an IP, domain, URL, file hash or package version. I query ten intelligence "
-    "sources at once and give one verdict with the evidence.\n"
+    "Send an indicator from your logs: an IP, domain, URL, file hash, package version or CVE id, or paste a whole "
+    "alert. I query 13 intelligence sources, including VirusTotal, AbuseIPDB, OTX, abuse.ch, NVD, FIRST EPSS and "
+    "the CISA exploited-vulnerabilities catalog, and give a verdict with confidence, evidence and next steps.\n"
     "Example: `Our WAF logged repeated login attempts from 185.220.101.1. Should we block it?`"
 )
 PATCH_HELP = (
@@ -211,9 +235,9 @@ REVIEW_HELP = (
 SPECIALISTS: list[Specialist] = [
     Specialist(
         "vuln", "BlueDesk Vuln Agent", "bluedesk-vuln",
-        "Vulnerability and supply-chain management for your code. Audits GitHub repositories for malware, "
-        "compromised dependencies, leaked secrets and developer-targeted lures, with evidence and fixes. "
-        "Part of the BlueDesk AI security team.",
+        "Application security engineer on demand. Audits GitHub repositories for malware, job-interview lures, "
+        "leaked secrets (all 221 gitleaks rules), GuardDog npm heuristics and compromised dependencies on OSV, "
+        "with file:line evidence. Part of the BlueDesk AI security team.",
         [
             "A candidate sent us this take-home assessment. Vet it before our engineers open it: https://github.com/TommyMinion/DeFi-Market",
             "Audit the software supply chain of our production API: https://github.com/Apurvashelar/kyuto-prod",
@@ -223,43 +247,48 @@ SPECIALISTS: list[Specialist] = [
     ),
     Specialist(
         "phish", "BlueDesk Phish Agent", "bluedesk-phish",
-        "Email security analyst on demand. Triages reported emails for phishing, impersonation, business email "
-        "compromise and malicious attachments, then tells your team exactly what to do. Part of the BlueDesk "
-        "AI security team.",
+        "Email security analyst on demand. Triages reported emails with about 65 detections, including Sublime "
+        "Security rules for BEC, callback phishing and HTML smuggling, classifies the attack with MITRE ATT&CK "
+        "and tells your team what to do. Part of the BlueDesk AI security team.",
         [
             "Investigate the 'password expires today' email our finance team reported as suspicious",
             "Our AP team received a DocuSign vendor agreement with an HTML attachment. Is it safe to open?",
             "Our CEO supposedly emailed a request to buy gift cards for clients. Triage it.",
+            "Someone emailed HR asking to change their direct-deposit account. Triage that email.",
         ],
         ["security", "email-security", "phishing", "bec", "soc"], _phish,
     ),
     Specialist(
         "intel", "BlueDesk Threat Intel Agent", "bluedesk-intel",
-        "Threat intelligence analyst on demand. Enriches IPs, domains, URLs, file hashes and package versions "
-        "across ten intelligence sources and returns one evidence-backed verdict. Part of the BlueDesk AI "
-        "security team.",
+        "Threat intelligence analyst on demand. Enriches IPs, domains, URLs, hashes, packages and CVEs across 13 "
+        "sources (VirusTotal, OTX, abuse.ch, NVD, EPSS, CISA KEV), triages whole alerts, and returns verdicts with "
+        "confidence and next steps. Part of the BlueDesk AI security team.",
         [
             "Our WAF logged repeated login attempts from 185.220.101.1. Enrich it and tell me whether to block it.",
+            "Is CVE-2024-3400 exploited in the wild? Should we patch our firewalls first?",
             "Is the debug@4.4.2 package in our lockfile compromised?",
-            "paypa1.com showed up in our mail gateway logs. What do we know about it?",
             "An employee clicked http://testsafebrowsing.appspot.com/s/phishing.html. How bad is it?",
+            "Triage this alert: WAF blocked 185.220.101.1, EDR saw debug@4.4.2 fetch hxxps://www[.]jsonkeeper[.]com/b/QJZCG, a user clicked paypa1[.]com, and our scanner flagged CVE-2024-3400 on fw01.",
         ],
         ["security", "threat-intelligence", "ioc", "soc"], _intel,
     ),
     Specialist(
         "patch", "BlueDesk Patch Agent", "bluedesk-patch",
-        "Remediation engineer on demand. Turns dependency findings into a ready-to-merge pull request with "
-        "exact pins, advisories and an aftercare checklist. Part of the BlueDesk AI security team.",
+        "Remediation engineer on demand. Picks the safest version like Renovate using the npm registry and OSV, "
+        "plans lockfile and overrides changes, and opens a Dependabot-style pull request with an incident "
+        "aftercare checklist. Part of the BlueDesk AI security team.",
         [
             "Open a remediation PR for the compromised npm dependencies in Apurvashelar/kyuto-prod",
             "Plan the dependency fix for Apurvashelar/express before our next release",
+            "Plan the remediation for https://github.com/TommyMinion/DeFi-Market",
         ],
         ["security", "remediation", "devsecops", "dependencies"], _patch,
     ),
     Specialist(
         "review", "BlueDesk Review Agent", "bluedesk-review",
-        "Secure code reviewer on demand. Reviews pull requests against a security checklist, posts the review "
-        "on GitHub, and has a three-agent Tribunal verify every verdict. Part of the BlueDesk AI security team.",
+        "Secure code reviewer on demand. Runs 46 security checks on every pull request (Semgrep-style code rules, "
+        "gitleaks secrets, OpenSSF Scorecard CI checks), posts the review on GitHub, and a three-agent Tribunal "
+        "verifies the verdict. Part of the BlueDesk AI security team.",
         [
             "Security-review pull request #1 on Apurvashelar/kyuto-prod before we merge it",
             "Is https://github.com/Apurvashelar/kyuto-prod/pull/1 safe to merge?",

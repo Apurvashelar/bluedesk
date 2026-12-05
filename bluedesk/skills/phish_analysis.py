@@ -77,6 +77,11 @@ class PhishReport:
     input_kind: str = "text"  # eml | headers+body | html | text | url
     auth: dict = field(default_factory=dict)  # spf/dkim/dmarc -> result
     lure: dict = field(default_factory=dict)  # category -> {"score": int, "phrases": [...]}
+    hops: int = 0  # Received header count (eml_analyzer style)
+    origin_ip: str = ""  # first public IP from the bottom-most Received hop or X-Originating-IP
+    classification: str = ""  # Credential phishing | BEC | Callback phishing | Malware delivery | Spam | Legitimate
+    mitre: list = field(default_factory=list)  # ATT&CK technique ids
+    extra: dict = field(default_factory=dict)  # rule side data, e.g. callback_numbers
 
 
 # --------------------------------------------------------------------------- reference data
@@ -265,6 +270,13 @@ def defang(value: str) -> str:
         return out.replace(".", "[.]")
     scheme, host, rest = m.group(1) or "", m.group(2), m.group(3)
     return scheme + host.replace(".", "[.]") + rest
+
+
+def _defang_url(value: str) -> str:
+    """Defang a URL including any URL nested in its query string (redirect targets)."""
+    out = defang(value)
+    out = re.sub(r"(?i)(?<!^)https?(?=(?::|%3a)(?://|%2f%2f))", lambda m: "hxxp" + m.group(0)[4:], out)
+    return out
 
 
 def _defang_text(text: str) -> str:
@@ -560,6 +572,9 @@ class _Ctx:
         self.attachments: list[dict] = []
         self.sender_domain = ""
         self.checked_domains: set[str] = set()
+        self.meta: dict = {}
+        self.body_html: list[str] = []
+        self.redirects: list[tuple[str, str]] = []
 
     def add(self, rule_id, severity, title, evidence, mitre="", weight=0):
         evidence = evidence if len(evidence) <= 220 else evidence[:217] + "..."
@@ -588,7 +603,9 @@ class _Ctx:
         target, wrapper = unwrap_url(url)
         if wrapper:
             self.add("URL_WRAPPER_DECODED", "info", f"{wrapper} wrapper decoded",
-                     defang(target), "", 0)
+                     _defang_url(target), "", 0)
+            if wrapper == "Google redirect":
+                self.redirects.append((url, target))
             url = _clean_url(target)
         if url not in self.urls:
             self.urls.append(url)
@@ -648,6 +665,7 @@ def _analyze(raw, enrich) -> PhishReport:
             msg = email.message_from_string("".join(lines[start:]))
         _analyze_message(msg, ctx, report)
     elif kind == "html":
+        ctx.body_html.append(stripped)
         _ingest_html(stripped, ctx)
     elif kind == "url":
         token = refang(stripped)
@@ -672,11 +690,15 @@ def _analyze(raw, enrich) -> PhishReport:
             elif _is_domain(fixed):
                 ctx.add_domain(fixed)
 
+    from bluedesk.skills import phish_rules
+
+    phish_rules.expand_redirects(ctx)
     _check_urls(ctx)
     _check_domains(ctx)
     _check_forms(ctx)
     lure = _lure(" \n".join(ctx.texts + [report.subject]), ctx, bool(ctx.urls))
     report.lure = lure
+    phish_rules.apply(ctx, report, lure)
 
     report.urls = ctx.urls
     report.domains = ctx.domains
@@ -710,6 +732,10 @@ def _analyze(raw, enrich) -> PhishReport:
     report.findings = sorted(ctx.findings, key=lambda f: (SEVERITY_ORDER.get(f.severity, 9), -f.weight))
     report.score = _score(report.findings)
     report.verdict = "malicious" if report.score >= 70 else "suspicious" if report.score >= 35 else "clean"
+    try:
+        report.classification, report.mitre = phish_rules.classify(report)
+    except Exception:  # pragma: no cover
+        report.classification, report.mitre = "", []
     if not [f for f in report.findings if f.severity != "info"]:
         report.findings.append(Finding("NO_INDICATORS", "info", "No phishing indicators found",
                                        "Header, link, attachment, and lure checks found nothing notable."))
@@ -772,6 +798,20 @@ def _check_headers(msg: Message, ctx: _Ctx, report: PhishReport) -> None:
         if m:
             auth.setdefault("spf", m.group(1).lower())
     report.auth = auth
+    received = _safe_headers(msg, "Received")
+    try:
+        from bluedesk.skills.phish_rules import received_summary
+        report.hops, report.origin_ip = received_summary(received, _safe_header(msg, "X-Originating-IP")
+                                                         or _safe_header(msg, "X-Sender-IP"))
+    except Exception:
+        pass
+    message_id = _safe_header(msg, "Message-ID")
+    mid = re.search(r"@([\w.-]+)>?\s*$", message_id)
+    ctx.meta.update({
+        "display": display or "", "from_dom": from_dom, "received": received, "message_id": message_id,
+        "message_id_domain": mid.group(1).lower().strip(".") if mid else "",
+        "in_reply_to": _safe_header(msg, "In-Reply-To"), "references": _safe_header(msg, "References"),
+    })
     dmarc, spf, dkim = auth.get("dmarc"), auth.get("spf"), auth.get("dkim")
     if dmarc in ("fail", "permerror"):
         ctx.add("AUTH_DMARC_FAIL", "high", "DMARC failed", f"dmarc={dmarc} for From domain {defang(from_dom)}", "T1566", 25)
@@ -793,6 +833,7 @@ def _check_headers(msg: Message, ctx: _Ctx, report: PhishReport) -> None:
     # 2. From vs Reply-To vs Return-Path.
     reply_to = _safe_header(msg, "Reply-To")
     reply_dom = _domain_of(reply_to)
+    ctx.meta["reply_dom"] = reply_dom
     if reply_dom:
         ctx.add_domain(reply_dom)
     if reply_dom and from_dom and registrable(reply_dom) != registrable(from_dom):
@@ -860,6 +901,7 @@ def _walk_parts(msg: Message, ctx: _Ctx) -> None:
             continue
         body = _to_text(data, part)
         if ctype == "text/html":
+            ctx.body_html.append(body)
             _ingest_html(body, ctx)
         else:
             ctx.texts.append(body)
@@ -921,6 +963,12 @@ def _attachment(name: str, ctype: str, data: bytes, ctx: _Ctx) -> None:
         _ingest_html(body, ctx)
         if re.search(r"\b(atob|unescape|fromCharCode|document\.write)\s*\(", body):
             flag("ATT_HTML_OBFUSCATED_JS", "high", "Attachment runs obfuscated JavaScript", name, 20)
+        try:
+            from bluedesk.skills.phish_rules import check_attachment
+            if check_attachment(name, ext, data, ctx):
+                risky = True
+        except Exception:
+            pass
         if len(ctx.forms) > before:
             risky = True
     ctx.attachments.append({"name": name, "content_type": ctype, "size": len(data), "sha256": sha, "risky": risky})
@@ -1069,13 +1117,24 @@ def _what_it_is(report: PhishReport) -> str:
             brand = m.group(1).strip().title()
             break
     imp = f" that impersonates {brand}" if brand else ""
-    if ids & {"LURE_BEC_PAYMENT", "DISPLAY_NAME_EXEC_FREEMAIL"}:
+    label = report.classification or ""
+    if "PAYROLL_FRAUD" in ids:
+        kind, act = (f"a payroll-diversion email{imp}",
+                     "Do not change any direct-deposit or bank details. Confirm with the employee by phone or in person.")
+    elif label == "Callback phishing":
+        kind, act = (f"a callback-phishing email{imp}",
+                     "Do not call the phone number in it. Scammers on that line ask for remote access or payment.")
+    elif ids & {"LURE_BEC_PAYMENT", "DISPLAY_NAME_EXEC_FREEMAIL", "BANK_DETAIL_CHANGE", "VIP_IMPERSONATION_URGENT"}:
         kind, act = (f"a payment-fraud email{imp}",
                      "Do not pay, buy gift cards or reply. Confirm the request by phone with the real person.")
+    elif label == "Malware delivery":
+        kind, act = f"a malware-delivery email{imp}", "Do not open the attachment or click any link."
     elif any(a.get("risky") for a in report.attachments):
         kind, act = f"a phishing email with a dangerous attachment{imp}", "Do not open the attachment or click any link."
-    elif ids & {"LURE_CREDENTIAL", "FORM_PASSWORD", "DOMAIN_LOOKALIKE"}:
+    elif ids & {"LURE_CREDENTIAL", "FORM_PASSWORD", "DOMAIN_LOOKALIKE"} or label == "Credential phishing":
         kind, act = f"a credential-phishing email{imp}", "Do not click the link, enter a password or reply."
+    elif label == "Spam":
+        kind, act = "unwanted bulk mail with some phishing traits", "Do not click links or reply."
     else:
         kind, act = f"a phishing email{imp}", "Do not click links, open attachments or reply."
     if report.verdict == "suspicious":
@@ -1122,6 +1181,11 @@ def format_report(report: PhishReport, detail: str = "full") -> str:
 
     if not short:
         lines += ["", "**Details**"]
+        if report.classification:
+            lines.append(f"- Classification: {report.classification}")
+        if report.mitre:
+            from bluedesk.skills.phish_rules import mitre_line
+            lines.append(f"- MITRE ATT&CK: {mitre_line(report.mitre)}")
         lines.append(f"- Sender: `{_defang_sender(report.sender) or 'n/a'}`")
         if report.auth:
             lines.append("- Authentication: " + ", ".join(
@@ -1129,16 +1193,27 @@ def format_report(report: PhishReport, detail: str = "full") -> str:
         else:
             lines.append("- Authentication: no SPF, DKIM or DMARC results"
                          + ("" if report.input_kind == "eml" else " (input is not a full email)"))
+        if report.hops or report.origin_ip:
+            hop = f"{report.hops} Received hop" + ("" if report.hops == 1 else "s")
+            lines.append(f"- Delivery path: {hop}" + (
+                f", originating IP `{report.origin_ip.replace('.', '[.]')}`" if report.origin_ip else ""))
+        numbers = (report.extra or {}).get("callback_numbers") or []
+        if numbers:
+            lines.append("- Callback number(s), do not call: " + ", ".join(f"`{n}`" for n in numbers))
         lines += [_finding_line(f) for f in real[5:7]]
         if report.urls:
-            shown = [defang(u) for u in report.urls[:3]]
-            lines.append("- URLs (defanged): " + ", ".join(f"`{s if len(s) <= 100 else s[:97] + '...'}`" for s in shown)
-                         + (f", and {len(report.urls) - 3} more" if len(report.urls) > 3 else ""))
+            shown = [_defang_url(u) for u in report.urls[:8]]
+            lines.append("- URLs (defanged): " + ", ".join(
+                f"`{s if len(s) <= 100 else s[:97] + '...'}`" for s in shown)
+                + (f", and {len(report.urls) - 8} more" if len(report.urls) > 8 else ""))
         elif report.domains:
             lines.append("- Domains (defanged): " + ", ".join(f"`{defang(d)}`" for d in report.domains[:5]))
         for att in report.attachments[:3]:
             tag = ", RISKY" if att.get("risky") else ""
-            lines.append(f"- Attachment: `{att['name']}` ({att['content_type']}{tag}), sha256 `{att['sha256'][:16]}...`")
+            lines.append(f"- Attachment: `{att['name']}` ({att['content_type']}{tag}, {att['size']} bytes), "
+                         f"sha256 `{att['sha256']}`")
+        if len(report.attachments) > 3:
+            lines.append(f"- And {len(report.attachments) - 3} more attachment(s)")
         lure_hits = {k: v for k, v in (report.lure or {}).items() if v.get("score")}
         if lure_hits:
             top = sorted(lure_hits.items(), key=lambda kv: -kv[1]["score"])[:3]
@@ -1155,25 +1230,59 @@ def format_report(report: PhishReport, detail: str = "full") -> str:
 
 
 def _actions(report: PhishReport) -> list[str]:
+    """SOC playbook steps, tailored to the attack type (classification)."""
     ids = {f.rule_id for f in report.findings}
     from_dom = _domain_of(report.sender)
     if report.verdict == "clean":
         return ["No action needed. Report anything unexpected from this sender."]
-    acts = []
+    label = report.classification or ""
     if from_dom in _FREEMAIL:
         _n, addr = parseaddr(report.sender)
-        acts.append(f"Block the sender address `{_defang_sender(addr)}`. It is free mail, so do not block the whole domain.")
+        block = f"Block the sender address `{_defang_sender(addr)}`. It is free mail, so do not block the whole domain."
     elif from_dom:
-        acts.append(f"Block the sender domain `{defang(registrable(from_dom))}` at the mail gateway.")
-    acts.append("Purge this message from all mailboxes. Search by sender and subject.")
-    if report.urls:
-        acts.append("Block the linked domains at the web proxy and DNS filter.")
-    if report.attachments and any(a.get("risky") for a in report.attachments):
-        acts.append("Block the attachment SHA-256 on endpoints. Check EDR for anyone who opened it.")
-    if ids & {"LURE_CREDENTIAL", "FORM_PASSWORD", "DOMAIN_LOOKALIKE", "LOCAL_IOC"} or report.urls:
-        acts.append("If anyone clicked or typed a password, reset password, revoke sessions and re-check MFA.")
-    if ids & {"LURE_BEC_PAYMENT", "DISPLAY_NAME_EXEC_FREEMAIL", "LURE_SECRECY"}:
-        acts.append("Verify any payment or gift-card request by phone with the real person. Never verify by reply.")
+        block = f"Block the sender domain `{defang(registrable(from_dom))}` at the mail gateway."
+    else:
+        block = ""
+    purge = "Purge this message from all mailboxes. Search by sender and subject."
+    reset = ("If anyone clicked or typed a password, reset password, revoke sessions and re-check MFA. "
+             "Review their sign-in logs for new IPs or countries.")
+    risky_att = [a for a in report.attachments if a.get("risky")]
+    acts: list[str] = []
+    if label.startswith("BEC"):
+        if ids & {"PAYROLL_FRAUD", "BANK_DETAIL_CHANGE"}:
+            acts.append("Do not change any payroll or bank details and do not reply. Verify the change by phone "
+                        "with the real person, using a number you already have on file.")
+        else:
+            acts.append("Do not reply. Verify any payment or gift-card request by phone with the real person, "
+                        "using a number you already know.")
+        acts += [x for x in (block, purge) if x]
+        acts.append("Ask finance and HR whether anything was already paid or changed. If money moved, call the "
+                    "bank's fraud line now to recall it.")
+    elif label == "Callback phishing":
+        numbers = (report.extra or {}).get("callback_numbers") or []
+        num = f" ({', '.join(numbers[:2])})" if numbers else ""
+        acts.append(f"Do not call the number in the message{num}. Contact the vendor only through a number from "
+                    "their official site or your own records.")
+        acts += [x for x in (block, purge) if x]
+        acts.append("Warn the help desk: these call centers push remote-access tools. If anyone called, check "
+                    "their device for new remote-access software and reset their password.")
+    elif label == "Malware delivery":
+        acts.append("Quarantine the message and do not open the attachment.")
+        if risky_att:
+            acts.append(f"Hunt by SHA-256 `{risky_att[0]['sha256'][:16]}...` (full hash in Details) in EDR and mail "
+                        "logs, and block it on endpoints.")
+        acts += [x for x in (purge, block) if x]
+        acts.append("If anyone opened it, isolate the host and collect EDR telemetry before cleanup.")
+    else:
+        acts += [x for x in (block, purge) if x]
+        if report.urls:
+            acts.append("Block the linked URLs and domains at the web proxy and DNS filter.")
+        if risky_att:
+            acts.append("Block the attachment SHA-256 on endpoints. Check EDR for anyone who opened it.")
+        if ids & {"LURE_CREDENTIAL", "FORM_PASSWORD", "DOMAIN_LOOKALIKE", "LOCAL_IOC"} or report.urls:
+            acts.append(reset)
+        if ids & {"LURE_BEC_PAYMENT", "DISPLAY_NAME_EXEC_FREEMAIL", "LURE_SECRECY"}:
+            acts.append("Verify any payment or gift-card request by phone with the real person. Never verify by reply.")
     acts.append("Report it to the sending host's abuse contact and to `reportphishing@apwg.org`.")
     if report.verdict == "suspicious":
         acts.insert(0, "Quarantine the message until an analyst reviews it.")

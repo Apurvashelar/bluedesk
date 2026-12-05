@@ -15,8 +15,13 @@ Every request is a plain HEAD or GET with a timeout. Rules are modeled on:
 
 Scope rules: the host must be on the BlueDesk allowlist (re-checked here even
 though the caller already checked it). scanme.nmap.org gets TCP plus the TLS
-handshake and header GET of `/` only, no exposure probes. At most 20 HTTP
+handshake and header GET of `/` only, no exposure probes. At most 25 HTTP
 requests per assessment, about 5 per second, inside a 15 second budget.
+
+Day-one recon extras (bluedesk/skills/offsec_recon.py): nuclei exposure
+templates (MIT), SPF/DMARC/MX email posture over DNS-over-HTTPS (dns.google,
+never the target), mixed content, HSTS preload readiness, and a technology
+fingerprint. The 3 DNS lookups run concurrently with the HTTP checks.
 """
 
 from __future__ import annotations
@@ -28,15 +33,18 @@ import re
 import socket
 import ssl
 import tempfile
+import threading
 import time
 import urllib.parse
 from dataclasses import dataclass, field
 
+from bluedesk.skills import offsec_recon as recon
+
 USER_AGENT = "BlueDesk-OffSec/1.0 (authorized passive baseline)"
-MAX_REQUESTS = 20
+MAX_REQUESTS = 25
 MIN_INTERVAL = 0.2  # about 5 requests per second
 OP_TIMEOUT = 4.0
-BODY_LIMIT = 8192
+BODY_LIMIT = 65536
 SEVERITIES = ("critical", "high", "medium", "low", "info")
 _PORTS = (80, 443)
 _HEADER_ONLY_HOSTS = frozenset({"scanme.nmap.org"})
@@ -46,6 +54,8 @@ EXPOSURE_PATHS = (
     "/.env",
     "/.DS_Store",
     "/server-status",
+    "/phpinfo.php",
+    "/actuator/env",
     "/actuator/health",
     "/swagger.json",
     "/openapi.json",
@@ -83,6 +93,9 @@ class BaselineReport:
     elapsed: float = 0.0
     refused: bool = False
     error: str = ""
+    email: dict[str, object] = field(default_factory=dict)
+    surface: dict[str, object] = field(default_factory=dict)
+    dns_lookups: int = 0
 
     def counts(self) -> dict[str, int]:
         out = {name: 0 for name in SEVERITIES}
@@ -216,7 +229,45 @@ def assess(host: str, budget_s: float = 15.0) -> BaselineReport:
     return report
 
 
+def _start_email(session: _Session, report: BaselineReport) -> threading.Thread | None:
+    """SPF/DMARC/MX lookups to dns.google in the background. Never touches the target."""
+    if session.host in _HEADER_ONLY_HOSTS:
+        return None
+    domain = recon.registrable_domain(session.host)
+    deadline = min(time.monotonic() + recon.DOH_TIMEOUT + 0.5, session.deadline - 0.5)
+
+    def work() -> None:
+        try:
+            report.email = recon.lookup_email(domain, deadline)
+        except Exception:
+            report.email = {"domain": domain, "known": False}
+
+    thread = threading.Thread(target=work, name="bluedesk-email-posture", daemon=True)
+    thread.start()
+    return thread
+
+
+def _finish_email(thread: threading.Thread | None, session: _Session, report: BaselineReport) -> None:
+    if thread is None:
+        return
+    thread.join(max(0.0, min(recon.DOH_TIMEOUT + 0.5, session.deadline - time.monotonic())))
+    info = report.email if isinstance(report.email, dict) else {}
+    report.dns_lookups = int(info.get("lookups", 0) or 0)
+    if not info.get("known"):
+        report.notes.append(f"Email posture unknown: DNS-over-HTTPS lookups for {info.get('domain') or 'the domain'} failed.")
+        return
+    report.findings.extend(_f(*item) for item in recon.email_findings(info, session.host))
+
+
 def _run(session: _Session, report: BaselineReport) -> None:
+    email = _start_email(session, report)
+    try:
+        _run_http(session, report)
+    finally:
+        _finish_email(email, session, report)
+
+
+def _run_http(session: _Session, report: BaselineReport) -> None:
     host = session.host
     for port in _PORTS:
         report.tcp[port] = _tcp(host, port, session.timeout())
@@ -239,12 +290,23 @@ def _run(session: _Session, report: BaselineReport) -> None:
     else:
         report.notes.append(f"GET {scheme}://{host}/ returned HTTP {root.status}.")
         report.findings.extend(header_findings(root, https=scheme == "https"))
+        _surface_from_root(report, root, https=scheme == "https")
     if host in _HEADER_ONLY_HOSTS:
         report.notes.append(f"{host}: TCP, TLS, and the header GET of / only. Exposure probes skipped.")
         return
     found, notes = _probe_exposures(session, scheme)
     report.findings.extend(found)
     report.notes.extend(notes)
+
+
+def _surface_from_root(report: BaselineReport, root: _Response, https: bool) -> None:
+    """Zero-request extras on GET /: mixed content, HSTS preload readiness, tech fingerprint."""
+    if https and _is_html(root):
+        report.findings.extend(_f(*item) for item in recon.mixed_findings(root.body, https))
+    if https:
+        ready, missing = recon.hsts_preload(root.header("Strict-Transport-Security"), report.tls.get("http_redirect"))
+        report.surface["hsts_preload"] = "ready" if ready else "not ready (" + ", ".join(missing) + ")"
+    report.surface["tech"] = recon.fingerprint(root.headers, root.body if _is_html(root) else b"")
 
 
 def _get_root(session: _Session, scheme: str) -> _Response | None:
@@ -534,7 +596,7 @@ def header_findings(resp: _Response, https: bool = True) -> list[BaselineFinding
                 _f(
                     "OS-HDR-01", "medium", "Strict-Transport-Security header not set",
                     "No Strict-Transport-Security header on /.",
-                    "Send Strict-Transport-Security: max-age=31536000; includeSubDomains.",
+                    "Send Strict-Transport-Security: max-age=31536000; includeSubDomains (add preload once every subdomain is HTTPS).",
                     "A05:2021", "CWE-319", "ZAP passive rule 10035 Strict-Transport-Security",
                 )
             )
@@ -564,7 +626,7 @@ def header_findings(resp: _Response, https: bool = True) -> list[BaselineFinding
             _f(
                 "OS-HDR-04", "medium", "Content-Security-Policy header not set",
                 "No Content-Security-Policy header on /.",
-                "Send a Content-Security-Policy; start with default-src 'self' and tighten.",
+                "Send Content-Security-Policy: default-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none' (then allow only the script and API origins you use).",
                 "A05:2021", "CWE-693", "ZAP passive rule 10038 Content Security Policy (CSP) Header Not Set",
             )
         )
@@ -594,7 +656,7 @@ def header_findings(resp: _Response, https: bool = True) -> list[BaselineFinding
             _f(
                 "OS-HDR-07", "medium", "Missing anti-clickjacking header",
                 "Neither X-Frame-Options nor CSP frame-ancestors is set.",
-                "Send X-Frame-Options: DENY or CSP frame-ancestors 'none' (or 'self').",
+                "Send X-Frame-Options: DENY (or CSP frame-ancestors 'none').",
                 "A05:2021", "CWE-1021", "ZAP passive rule 10020 Anti-clickjacking Header",
             )
         )
@@ -631,7 +693,7 @@ def header_findings(resp: _Response, https: bool = True) -> list[BaselineFinding
             _f(
                 "OS-HDR-10", "low", "Permissions-Policy header not set",
                 "No Permissions-Policy header on /.",
-                "Send Permissions-Policy and turn off features the site does not use.",
+                "Send Permissions-Policy: camera=(), microphone=(), geolocation=() (turn off what the site does not use).",
                 "A05:2021", "CWE-693", "ZAP passive rule 10063 Permissions Policy Header Not Set",
             )
         )
@@ -685,7 +747,7 @@ def header_findings(resp: _Response, https: bool = True) -> list[BaselineFinding
                 "OS-CORS-01", "high" if creds else "low",
                 "CORS allows any origin" + (" with credentials" if creds else ""),
                 "Access-Control-Allow-Origin: *" + ("; Access-Control-Allow-Credentials: true" if creds else ""),
-                "Return an explicit allowlist of origins; never pair * with credentials.",
+                "Replace Access-Control-Allow-Origin: * with your own origin, e.g. Access-Control-Allow-Origin: https://app.example.com; never pair * with credentials.",
                 "A01:2021", "CWE-942", "ZAP passive rule 10098 Cross-Domain Misconfiguration",
             )
         )
@@ -769,7 +831,7 @@ def exposure_finding(path: str, resp: _Response) -> BaselineFinding | None:
                 "OS-EXP-01", "high", "Git metadata exposed (/.git/HEAD)",
                 "/.git/HEAD returned a git ref (content redacted).",
                 "Block /.git/ at the web server and deploy without the .git directory.",
-                "A05:2021", "CWE-538", "nuclei http/exposures/configs/git-config; ZAP rule 40035 Hidden File Finder",
+                "A05:2021", "CWE-538", "ZAP rule 40035 Hidden File Finder (.git); nuclei http/exposures/configs/git-config (same exposure)",
             )
     elif path == "/.env":
         keys = [] if html else _env_keys(text)
@@ -779,7 +841,7 @@ def exposure_finding(path: str, resp: _Response) -> BaselineFinding | None:
                 "OS-EXP-02", "critical", "Environment file exposed (/.env)",
                 f"{len(keys)} variables, e.g. {shown}",
                 "Remove .env from the web root, block dotfiles, and rotate every secret it held.",
-                "A05:2021", "CWE-538", "ZAP passive rule 40034 .env Information Leak; nuclei http/exposures/configs/exposed-env",
+                "A05:2021", "CWE-538", "ZAP passive rule 40034 .env Information Leak; nuclei http/vulnerabilities/generic/generic-env",
             )
     elif path == "/.DS_Store":
         if body[:8] == b"\x00\x00\x00\x01Bud1" or body[4:8] == b"Bud1":
@@ -796,6 +858,23 @@ def exposure_finding(path: str, resp: _Response) -> BaselineFinding | None:
                 "/server-status shows the Apache status page (content not copied).",
                 "Restrict mod_status to localhost or remove it.",
                 "A05:2021", "CWE-200", "nuclei http/misconfiguration/apache/apache-server-status",
+            )
+    elif path == "/phpinfo.php":
+        version = recon.phpinfo_hit(body)
+        if version is not None:
+            return _f(
+                "OS-EXP-09", "medium", "phpinfo() page exposed (/phpinfo.php)",
+                "/phpinfo.php shows PHP configuration" + (f" (PHP {version})" if version else "") + "; content not copied.",
+                "Delete phpinfo.php from the server; never deploy debug pages.",
+                "A05:2021", "CWE-200", "nuclei http/exposures/configs/phpinfo-files",
+            )
+    elif path == "/actuator/env":
+        if recon.springboot_env_hit(body, resp.header("Content-Type")):
+            return _f(
+                "OS-EXP-10", "high", "Spring Boot actuator env endpoint exposed",
+                "/actuator/env returns the environment and property sources (values not copied).",
+                "Set management.endpoints.web.exposure.include=health and put actuator behind auth.",
+                "A05:2021", "CWE-215", "nuclei http/misconfiguration/springboot/springboot-env",
             )
     elif path == "/actuator/health":
         data = _json(resp)
@@ -840,11 +919,17 @@ def exposure_finding(path: str, resp: _Response) -> BaselineFinding | None:
     return None
 
 
+# Paths whose real content is HTML, so an HTML HEAD answer is not a soft-404.
+_HTML_PATHS = frozenset({"/server-status", "/phpinfo.php"})
+
+
 def _probe_exposures(session: _Session, scheme: str) -> tuple[list[BaselineFinding], list[str]]:
     found: list[BaselineFinding] = []
     notes: list[str] = []
     seen = {"robots": False, "security": False, "sitemap": False}
     checked = 0
+    soft = 0
+    surface = session.report.surface
     for path in EXPOSURE_PATHS:
         if session.report.requests >= MAX_REQUESTS or session.remaining() < 1.0:
             notes.append(f"Exposure probes stopped after {checked} paths (request/time budget).")
@@ -853,6 +938,9 @@ def _probe_exposures(session: _Session, scheme: str) -> tuple[list[BaselineFindi
         checked += 1
         if head is None or head.status not in (200, 405, 501):
             continue
+        if head.status == 200 and path not in _HTML_PATHS and "text/html" in head.header("Content-Type").lower():
+            soft += 1  # soft-404: an HTML page where a file is expected, skip the GET
+            continue
         if session.report.requests >= MAX_REQUESTS:
             break
         resp = session.request(scheme, "GET", path)
@@ -860,21 +948,34 @@ def _probe_exposures(session: _Session, scheme: str) -> tuple[list[BaselineFindi
             continue
         if path == "/robots.txt" and not _is_html(resp) and re.search(rb"(?im)^\s*(user-agent|disallow|allow|sitemap)\s*:", resp.body):
             seen["robots"] = True
-            count = len(re.findall(rb"(?im)^\s*disallow\s*:", resp.body))
-            notes.append(f"robots.txt present ({count} Disallow lines; paths not copied).")
+            surface["robots_disallow"] = recon.robots_disallow(resp.body)
             continue
         if path == "/.well-known/security.txt" and not _is_html(resp) and re.search(rb"(?im)^\s*contact\s*:", resp.body):
             seen["security"] = True
-            notes.append("security.txt present with a Contact field.")
+            info = recon.security_txt(resp.body)
+            surface["security_txt"] = info
+            if not info.get("expires") or info.get("expired"):
+                found.append(
+                    _f(
+                        "OS-INFO-02", "info", "security.txt has no valid Expires field",
+                        "Expires: " + (str(info.get("expires")) + " (in the past)" if info.get("expires") else "missing"),
+                        "Add Expires: <date under a year ahead> to security.txt (RFC 9116 section 2.5.5).",
+                        "A05:2021", "CWE-1059", "nuclei http/miscellaneous/security-txt; RFC 9116",
+                    )
+                )
             continue
         if path == "/sitemap.xml" and (b"<urlset" in resp.body[:2000] or b"<sitemapindex" in resp.body[:2000]):
             seen["sitemap"] = True
-            notes.append("sitemap.xml present.")
+            surface["sitemap_urls"] = resp.body.count(b"<loc>")
             continue
         finding = exposure_finding(path, resp)
         if finding:
             found.append(finding)
-    notes.append(f"Exposure probes: {checked} of {len(EXPOSURE_PATHS)} paths checked, HEAD first, one GET only on 200.")
+            if finding.id == "OS-EXP-06":
+                surface.setdefault("api_docs", []).append(path)
+    surface["paths_checked"] = checked
+    notes.append(f"Exposure probes: {checked} of {len(EXPOSURE_PATHS)} paths checked, HEAD first, one GET only on 200"
+                 + (f" ({soft} HTML soft-404s skipped)." if soft else "."))
     if checked == len(EXPOSURE_PATHS) and not seen["security"]:
         found.append(
             _f(
@@ -909,6 +1010,9 @@ _MODIFIERS = {
     "OS-EXP-02": -60,
     "OS-EXP-07": -20,
     "OS-EXP-08": -20,
+    "OS-EXP-09": -20,
+    "OS-EXP-10": -40,
+    "OS-MIX-01": -20,
 }
 _BANDS = (
     (100, "A+"), (90, "A"), (85, "A-"), (80, "B+"), (70, "B"), (65, "B-"),
@@ -974,6 +1078,97 @@ def _bottom_line(report: BaselineReport, counts: dict[str, int]) -> str:
     return "The site follows the standard web protections we check. No urgent action is needed."
 
 
+CHECKED_BY = ("Checked by: OWASP ZAP baseline rules, Mozilla Observatory scoring, nuclei exposure templates, "
+              "DNS email posture")
+
+
+def _deep_scan_host(host: str) -> str:
+    try:
+        from bluedesk.logic import deep_scan_host
+
+        return deep_scan_host(host)
+    except Exception:
+        return ""
+
+
+def upsell(host: str) -> str:
+    """The paid ARTEX line, only for hosts the paid deep scan accepts."""
+    if not _deep_scan_host(host):
+        return ""
+    return (f"Want an attacker's view beyond this passive baseline? The paid ARTEX autonomous pentest "
+            f"(0.1 testnet FET) tests {host} end to end. Say: `deep scan {host} I am authorized to test this target`")
+
+
+def _tls_line(report: BaselineReport) -> str:
+    tls = report.tls
+    if not (tls.get("protocol") or tls.get("verify_code") or tls.get("error")):
+        return ""
+    parts = []
+    if tls.get("protocol"):
+        parts.append(f"{tls.get('protocol')} {tls.get('cipher', '')}".strip())
+    if tls.get("issuer"):
+        parts.append(f"issuer {tls['issuer']}")
+    if isinstance(tls.get("days_left"), int):
+        parts.append(f"cert expires in {tls['days_left']} days")
+    parts.append("verified" if tls.get("verified") else "NOT verified")
+    if "http_redirect" in tls:
+        parts.append("HTTP to HTTPS redirect " + ("yes" if tls["http_redirect"] else "no"))
+    if report.surface.get("hsts_preload"):
+        parts.append(f"HSTS preload {report.surface['hsts_preload']}")
+    return "- TLS: " + ", ".join(parts)
+
+
+def _email_line(report: BaselineReport) -> str:
+    info = report.email if isinstance(report.email, dict) else {}
+    if not info.get("known"):
+        return ""
+    parts = []
+    if "spf" in info:
+        parts.append(f"SPF {info.get('spf_all') or 'present'}" if info.get("spf") else "SPF none")
+    if "dmarc" in info:
+        policy = info.get("dmarc_p") or "missing"
+        parts.append(f"DMARC p={policy}" if info.get("dmarc") else "DMARC none")
+    if "mx" in info:
+        parts.append(f"{len(info['mx'])} MX" if info["mx"] else "no MX")
+    shown = f"{info.get('domain', '')}: " + ", ".join(parts)
+    if recon.platform_suffix(report.host):
+        shown += f" (platform subdomain; mail for your own domain is what matters)"
+    return "- Email posture " + shown
+
+
+def attack_surface(report: BaselineReport) -> list[str]:
+    """Recon facts for the Details block. Paths from robots.txt are counted, not copied."""
+    surface = report.surface
+    lines = []
+    open_ports = [str(port) for port, ok in sorted(report.tcp.items()) if ok]
+    if report.tcp:
+        lines.append("- Open ports: " + (", ".join(open_ports) or "none") + " (of 80, 443)")
+    tech = surface.get("tech") or []
+    if tech:
+        lines.append("- Technology: " + "; ".join(str(item) for item in tech[:8]))
+    tls = _tls_line(report)
+    if tls:
+        lines.append(tls)
+    public = []
+    if "robots_disallow" in surface:
+        public.append(f"robots.txt with {len(surface['robots_disallow'])} Disallow paths (not copied here)")
+    if "sitemap_urls" in surface:
+        public.append(f"sitemap.xml with {surface['sitemap_urls']} URLs")
+    if surface.get("api_docs"):
+        public.append("API description at " + ", ".join(surface["api_docs"]))
+    sec = surface.get("security_txt")
+    if isinstance(sec, dict):
+        public.append("security.txt with Contact" + (", Expires " + sec["expires"] if sec.get("expires") else ", no Expires"))
+    if surface.get("paths_checked"):
+        public.append(f"{surface['paths_checked']} sensitive paths probed")
+    if public:
+        lines.append("- Public files: " + "; ".join(public))
+    email = _email_line(report)
+    if email:
+        lines.append(email)
+    return lines
+
+
 def _format(report: BaselineReport, detail: str) -> str:
     if report.refused:
         return (f"**OffSec Agent: refused** for `{report.host or '(none)'}`\n\n"
@@ -987,43 +1182,45 @@ def _format(report: BaselineReport, detail: str) -> str:
     real = [item for item in ordered if item.severity != "info"]
     if real:
         lines += ["", f"**What we found** ({tally or 'no issues'})"]
-        for item in real[: 3 if short else 5]:
+        for item in real[: 3 if short else 6]:
             ev = f" {item.evidence.strip()}" if item.evidence and not short else ""
             lines.append(f"- {item.severity.capitalize()}: {item.title}.{ev} ({item.owasp}, {item.cwe})")
         lines += ["", "**What to do now**"]
-        lines += [f"{i}. {item.remediation.strip()}" for i, item in enumerate(real[: 2 if short else 4], 1)]
+        lines += [f"{i}. {item.remediation.strip()}" for i, item in enumerate(real[: 2 if short else 5], 1)]
     else:
         lines += ["", "**What to do now**", "1. No action needed. Re-run this baseline after each deploy."]
     if not short:
-        details = []
-        if report.tcp:
-            details.append("- TCP: " + ", ".join(f"{port} {'open' if ok else 'closed'}" for port, ok in sorted(report.tcp.items())))
-        tls = report.tls
-        if tls.get("protocol") or tls.get("verify_code") or tls.get("error"):
-            parts = []
-            if tls.get("protocol"):
-                parts.append(f"{tls.get('protocol')} {tls.get('cipher', '')}".strip())
-            if tls.get("issuer"):
-                parts.append(f"issuer {tls['issuer']}")
-            if isinstance(tls.get("days_left"), int):
-                parts.append(f"{tls['days_left']} days to expiry")
-            parts.append("verified" if tls.get("verified") else "NOT verified")
-            if "http_redirect" in tls:
-                parts.append("HTTP to HTTPS redirect " + ("yes" if tls["http_redirect"] else "no"))
-            details.append("- TLS: " + ", ".join(parts))
-        if len(real) > 5:
-            details.append("- Also: " + "; ".join(f"{i.title} ({i.severity})" for i in real[5:10]))
+        details = ["Attack surface:"] + attack_surface(report)
+        if len(real) > 6:
+            details.append("- Also found: " + "; ".join(f"{i.title} ({i.severity})" for i in real[6:11]))
         info = [item for item in ordered if item.severity == "info"]
         if info:
             details.append("- Info: " + "; ".join(i.title for i in info[:4]))
-        sources = sorted({item.source for item in real[:5] if item.source})
+        sources = sorted({item.source for item in real[:6] if item.source})
         if sources:
             details.append("- Rule sources: " + "; ".join(sources))
-        details.extend(f"- Note: {note}" for note in report.notes[:3])
-        details.append(f"- Scope: {report.requests} HTTP requests in {report.elapsed}s. "
-                       "No exploit payloads, fuzzing or login attempts.")
+        details.extend(f"- Note: {note}" for note in report.notes[:2])
+        dns = f", plus {report.dns_lookups} DNS-over-HTTPS lookups to dns.google" if report.dns_lookups else ""
+        details.append(f"- Scope: {report.requests} HTTP requests in {report.elapsed}s{dns}. "
+                       "GET/HEAD only. No exploit payloads, fuzzing or login attempts.")
         lines += ["", "**Details**"] + details
     if report.error:
         lines += ["", f"Note: {report.error}"]
-    lines += ["", "Checked by: passive web baseline (OWASP ZAP baseline-style), Mozilla Observatory-style scoring, TLS handshake."]
-    return "\n".join(lines)
+    lines += ["", CHECKED_BY]
+    paid = upsell(report.host)
+    if paid:
+        lines += ["", paid]
+    return _fit("\n".join(lines))
+
+
+_MAX_CHARS = 3400
+_TRIM_ORDER = ("- Rule sources: ", "- Note: ", "- Also found: ", "- Info: ", "- Public files: ")
+
+
+def _fit(text: str) -> str:
+    """Keep replies under about 3,500 characters by dropping Details tail lines first."""
+    for prefix in _TRIM_ORDER:
+        if len(text) <= _MAX_CHARS:
+            break
+        text = "\n".join(line for line in text.split("\n") if not line.startswith(prefix))
+    return text

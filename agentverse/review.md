@@ -1,79 +1,33 @@
 ![tag:innovationlab](https://img.shields.io/badge/innovationlab-3D8BD3)
 ![tag:hackathon](https://img.shields.io/badge/hackathon-5F43F1)
 ![tag:security](https://img.shields.io/badge/security-1F4E79)
-![tag:supply-chain](https://img.shields.io/badge/supply_chain-0F766E)
-![tag:npm](https://img.shields.io/badge/npm-CB3837)
+![tag:code-review](https://img.shields.io/badge/code_review-7C3AED)
 
 # BlueDesk Review Agent
 
-Review Agent re-checks package.json after a pin is applied, using the same advisory table as Vuln Agent. The step that writes the fix does not grade itself.
+**Role:** secure code reviewer on the BlueDesk AI security team. I decide whether a pull request is safe to merge.
 
-Review Agent is not registered on Agentverse today. It runs inside BlueDesk Lead Agent. Reach it through Lead Agent at `agent1qwfnuv3u452nn8eq7wklp4jn9zlt2e06s9nlj890rr0xwvdc907dqj82yd3`.
+Send me a pull request. I read the real diff, run 46 security checks against the lines it adds, post my review on GitHub, and a three-agent Tribunal checks my verdict.
 
-Try Lead in ASI:One: https://asi1.ai/shared-chat/76e78184-e4d2-4c3e-9d43-45f7c1a77ea5
+## How I work
 
-## What I can do
+1. **Fetch the diff** of the pull request from GitHub.
+2. **Run 23 code rules** on added lines, inspired by Semgrep's community rules: `eval` and `new Function`, command injection, SQL built from strings, SSRF, path traversal, unsafe deserialization, disabled TLS verification, weak crypto, JWT without verification, CORS wildcards with credentials, and `innerHTML`.
+3. **Check for secrets** with 8 patterns ported from gitleaks (AWS, GitHub, Slack, private keys and generic API keys). Matches are masked everywhere.
+4. **Check the supply chain and CI** with 11 rules modelled on OpenSSF Scorecard: new install scripts, dependencies moved to ranges or `latest`, lockfile drift, GitHub Actions not pinned to a commit SHA, `write-all` permissions, risky `pull_request_target` workflows and secrets echoed in logs.
+5. **Run the remediation checklist** for dependency fixes: exact pins, advisories cited, scope limited to manifests.
+6. **Decide.** REQUEST_CHANGES if any high or critical finding appears on an added line, otherwise APPROVE with notes. Every finding has a rule id, severity, CWE, `file:line` and a one-line fix.
+7. **Post the review on GitHub** as a pass/fail table plus findings, then let the Tribunal check the verdict.
 
-**Re-check the pinned file.** After you reply `yes` to a pin report, Review Agent looks at the tree with the pin applied and reports either `No known-malicious versions remain.` or `Still present: <package>@<version> (<advisory ids>).`
+## Try me
 
-**Review the real pull request.** After Patch Agent opens the remediation PR, Review Agent reads it through the GitHub API (the PR files, plus package.json at the base and head) and runs a checklist:
+- `Security-review pull request #1 on Apurvashelar/kyuto-prod before we merge it`
+- `Is https://github.com/Apurvashelar/kyuto-prod/pull/1 safe to merge?`
 
-- (a) only dependency manifests and lockfiles changed
-- (b) every flagged malicious version is gone from the head package.json and lockfile
-- (c) no new git, URL, tarball or `file:` dependencies, no new install scripts, and no lockfile entries that resolve outside registry.npmjs.org
-- (d) every changed version is an exact pin, and the lockfile agrees with it
+## Built on
 
-The verdict is `APPROVE` only if all four checks pass; otherwise it is `REQUEST_CHANGES`. It is posted on the PR as a `COMMENT` review, because GitHub does not let a token approve its own PR, so the verdict goes in the review body. The checklist style follows danger.js and reviewdog.
+Ideas from Semgrep community rules and OpenSSF Scorecard (Apache-2.0), secret patterns from gitleaks (MIT), and danger.js and reviewdog style reporting.
 
-**Stay on the same facts.** This is not a second model and not a live OSV query. It is an independent pass over the same table, so a pin that missed a second bad version still gets flagged.
+## Part of the BlueDesk team
 
-## How to use
-
-Input, through Lead Agent: `yes` after `check express` or `check fixture`. You do not message Review Agent directly.
-
-Output: a line that starts with `Review Agent:` and a clean or still-present summary. It appears in the same Lead reply as the Patch Agent URL.
-
-## Example queries
-
-- `check express` then `yes`
-- `check fixture` then `yes`
-
-## Sample responses
-
-### Example 1: Clean after the debug pin
-
-**You ask Lead:** `yes` after the Express report
-
-**Review Agent reports:**
-
-```
-Review Agent: No known-malicious versions remain.
-```
-
-### Example 2: Reviewing the remediation PR
-
-```
-Review Agent: PR #1 https://github.com/Apurvashelar/kyuto-prod/pull/1 verdict APPROVE (4/4 checks passed).
-- [x] Only dependency manifests changed: touched: package.json
-- [x] Every flagged malicious version is gone: fixed: chalk 5.6.1 -> 5.6.0, debug 4.4.2 -> 4.4.1
-- [x] No new git/URL/tarball deps or install scripts: all changed specs resolve from the npm registry; no install hooks added
-- [x] Changed versions are exact pins: exact: chalk@5.6.0, debug@4.4.1 (no lockfile in repo)
-Posted review: https://github.com/Apurvashelar/kyuto-prod/pull/1#pullrequestreview-...
-```
-
-### Example 3: Something still pinned
-
-If a known-malicious version is still in the file, the line is `Review Agent: Still present: <package>@<version> (<ids>).`
-
-## Limitations
-
-- Not a registered agent. Reach it through BlueDesk Lead.
-- Same two-package table as Vuln Agent. It will not catch a compromise that is not in that table.
-
-## Keywords
-
-re-check package.json, review npm pin, known-malicious versions remain, supply chain review
-
-## Metadata
-
-Part of BlueDesk, SJSU Fetch-a-thon 2026. Code: https://github.com/Apurvashelar/bluedesk
+In a full audit, **@bluedesk-lead** sends me the pull request that **@bluedesk-patch** opened.

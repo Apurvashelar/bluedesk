@@ -10,6 +10,12 @@ b. every known-malicious version is gone from the head package.json (and lockfil
 c. no new git/URL/tarball/file dependencies and no new install-time scripts;
 d. every changed dependency spec is an exact pin (and the lockfile agrees).
 
+On top of the four checks, every PR also runs the diff rules in
+``bluedesk.skills.review_rules`` (code and secrets, added lines only) and
+``bluedesk.skills.review_supply`` (npm and GitHub Actions, OpenSSF Scorecard
+style). Any high or critical finding turns the verdict into REQUEST_CHANGES;
+medium and low findings are listed as notes on an APPROVE.
+
 Pure functions; the GitHub calls live in ``bluedesk.review``.
 """
 
@@ -21,6 +27,8 @@ from dataclasses import dataclass
 
 from bluedesk.logic import rereview
 from bluedesk.skills.remediation import DEP_BLOCKS, is_exact
+from bluedesk.skills.review_rules import ALL_CODE_RULES, Finding, parse_files, scan_code, sort_findings
+from bluedesk.skills.review_supply import SUPPLY_RULES, scan_supply_chain
 
 MANIFESTS = frozenset({"package.json", "package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml"})
 INSTALL_SCRIPTS = ("preinstall", "install", "postinstall", "prepare", "prepublish")
@@ -31,6 +39,9 @@ _NON_REGISTRY = re.compile(
     re.IGNORECASE,
 )
 REGISTRY_PREFIX = "https://registry.npmjs.org/"
+CHECKLIST_COUNT = 4
+DIFF_RULE_COUNT = len(ALL_CODE_RULES) + len(SUPPLY_RULES)
+TOTAL_CHECKS = CHECKLIST_COUNT + DIFF_RULE_COUNT
 
 
 @dataclass(frozen=True)
@@ -45,10 +56,21 @@ class Check:
 class PrReview:
     verdict: str  # "APPROVE" or "REQUEST_CHANGES"
     checks: tuple[Check, ...]
+    findings: tuple[Finding, ...] = ()
+    added_lines: int = 0
+    rules_error: bool = False
 
     @property
     def passed(self) -> int:
         return sum(1 for c in self.checks if c.ok)
+
+    @property
+    def blocking(self) -> tuple[Finding, ...]:
+        return tuple(f for f in self.findings if f.blocking)
+
+    @property
+    def total_checks(self) -> int:
+        return TOTAL_CHECKS
 
 
 def _deps(pkg: dict | None) -> dict[tuple[str, str], str]:
@@ -188,34 +210,83 @@ def evaluate(
         )
     )
 
-    verdict = "APPROVE" if all(c.ok for c in checks) else "REQUEST_CHANGES"
-    return PrReview(verdict, tuple(checks))
+    # diff rules: code + secrets + supply chain / CI, added lines only
+    try:
+        diffs = parse_files(files)
+        findings = sort_findings(scan_code(diffs) + scan_supply_chain(diffs, base_pkg, head_pkg, head_lock))
+        added = sum(len(d.added) for d in diffs)
+        rules_error = False
+    except Exception:  # noqa: BLE001 - the checklist verdict must survive a rule bug
+        findings, added, rules_error = [], 0, True
+
+    ok = all(c.ok for c in checks) and not any(f.blocking for f in findings)
+    return PrReview("APPROVE" if ok else "REQUEST_CHANGES", tuple(checks), tuple(findings), added, rules_error)
+
+
+def _md(text: str) -> str:
+    return text.replace("|", "\\|").replace("`", "'").replace("\n", " ")
 
 
 def render_markdown(review: PrReview, head_sha: str = "") -> str:
+    """GitHub review body: checks table plus findings table (danger.js / reviewdog style)."""
+    blocking = review.blocking
     lines = [
         "<!-- bluedesk:review -->",
         f"## BlueDesk Review Agent: **{review.verdict}**",
         "",
-        f"{review.passed}/{len(review.checks)} checks passed"
+        f"{review.passed}/{len(review.checks)} checklist checks passed and {len(review.findings)} finding(s) "
+        f"({len(blocking)} blocking) from {TOTAL_CHECKS} security checks"
         + (f" on head `{head_sha[:7]}`" if head_sha else "")
-        + ".",
+        + f" ({review.added_lines} added lines scanned).",
         "",
+        "| | Check | Result |",
+        "|---|---|---|",
     ]
     for c in review.checks:
-        lines.append(f"- [{'x' if c.ok else ' '}] **{c.title}** - {c.detail}")
+        lines.append(f"| {'pass' if c.ok else 'FAIL'} | {_md(c.title)} | {_md(c.detail)} |")
+    lines.append(
+        (f"| {'pass' if not review.findings else ('FAIL' if blocking else 'notes')} | "
+        f"{DIFF_RULE_COUNT} diff rules (code, secrets, supply chain, CI) | "
+        f"{len(review.findings)} finding(s), {len(blocking)} high/critical |")
+        if not review.rules_error
+        else f"| FAIL | {DIFF_RULE_COUNT} diff rules | diff rules did not run (internal error) |"
+    )
+    if review.findings:
+        lines += ["", "### Findings", "", "| Severity | Location | Rule | CWE | Fix |", "|---|---|---|---|---|"]
+        for f in review.findings[:50]:
+            lines.append(f"| {f.severity} | `{_md(f.where)}` | {f.rule_id}: {_md(f.title)} | {f.cwe} | {_md(f.fix)} |")
+        if len(review.findings) > 50:
+            lines.append(f"| | | {len(review.findings) - 50} more not shown | | |")
     lines += [
         "",
         "Posted as a comment review: GitHub does not let a token approve its own pull request, so the verdict is in this body."
         if review.verdict == "APPROVE"
-        else "Requesting changes: fix the unchecked items above before merging.",
+        else "Requesting changes: fix the failed checks and high/critical findings above before merging.",
         "",
         "---",
-        "_BlueDesk Review Agent is a separate deterministic pass over the same advisory table; it did not write this patch. "
-        "Checklist style after danger.js and reviewdog._",
+        "_BlueDesk Review Agent is a separate deterministic pass; it did not write this patch. "
+        "Checklist style after danger.js and reviewdog; code rules inspired by Semgrep community rules; "
+        "secret patterns from gitleaks (MIT); CI rules after OpenSSF Scorecard._",
     ]
     return "\n".join(lines)
 
 
 def render_chat(review: PrReview) -> str:
-    return "\n".join(f"- {'Pass' if c.ok else 'FAIL'}: {c.title}. {c.detail}" for c in review.checks)
+    def short(text: str) -> str:
+        return text if len(text) <= 200 else text[:197] + "..."
+
+    return "\n".join(f"- {'Pass' if c.ok else 'FAIL'}: {c.title}. {short(c.detail)}" for c in review.checks)
+
+
+def render_findings(findings, limit: int = 8) -> str:
+    return "\n".join(
+        f"- {f.severity.upper()} {f.rule_id} at {f.where} ({f.cwe}): {f.title}." for f in list(findings)[:limit]
+    )
+
+
+def render_fixes(findings, limit: int = 5) -> str:
+    seen: list[str] = []
+    for f in findings:
+        if f.fix not in seen:
+            seen.append(f.fix)
+    return "\n".join(f"- {fix}" for fix in seen[:limit])

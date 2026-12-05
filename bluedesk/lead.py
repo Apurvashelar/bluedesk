@@ -330,7 +330,15 @@ def handle_text(session: Session, text: str) -> tuple[str, bool]:
         session.pending_deep = host
         session.deep_action = "request_payment"
         return (
-            prefix + f"OffSec Agent: allowlisted and consented. Payment requested for the deep scan of {host}.",
+            prefix + (
+                f"**OffSec Agent: payment required for an ARTEX autonomous pentest of `{host}`.**\n"
+                "- Target check: allowlisted, consent recorded.\n"
+                "- Price: 0.1 testnet FET on Fetch.ai Dorado, sent as a Payment Protocol RequestPayment to your agent.\n"
+                "- After payment: Lead verifies the transaction on the ledger and dispatches the job to the OffSec worker, "
+                "which runs ARTEX in its own Docker sandbox and approves only allowlisted targets.\n"
+                "- Report: findings come back to this chat when the run finishes.\n\n"
+                "Pay from any wallet agent that speaks the Fetch.ai Payment Protocol. The request expires in 5 minutes."
+            ),
             False,
         )
     if is_offsec or is_consent:
@@ -413,7 +421,8 @@ def _route_enterprise(session: Session, raw: str, lowered: str) -> tuple[str, bo
     target = _github_target(raw)
     if target:
         return panel.repo(target), True
-    if " " in raw and any(w in lowered for w in ("enrich", "block", "indicator", "logs", "logged", "clicked", "lockfile", "ioc")):
+    if " " in raw and any(w in lowered for w in ("enrich", "block", "indicator", "logs", "logged", "clicked", "lockfile", "ioc",
+                                            "cve-", "exploited", "alert", "triage this")):
         if extract_iocs(raw):
             from bluedesk.specialists import _intel as intel_answer
 
@@ -423,13 +432,13 @@ def _route_enterprise(session: Session, raw: str, lowered: str) -> tuple[str, bo
 
 TEAM_OVERVIEW = (
     "**BlueDesk: your on-demand AI security team**\n"
-    "- **Vulnerability management** (Vuln Agent): audits repositories for malware, compromised dependencies, leaked secrets and job-interview lures.\n"
-    "- **Email security** (Phish Agent): triages reported phishing, impersonation and business email compromise.\n"
-    "- **Threat intelligence** (Threat Intel Agent): enriches IPs, domains, URLs, hashes and packages across ten sources.\n"
-    "- **Offensive testing** (OffSec Agent): passive web baseline, plus an autonomous ARTEX pentest on authorized hosts.\n"
-    "- **Remediation** (Patch Agent): opens the fix pull request with exact pins and advisories.\n"
-    "- **Secure code review** (Review Agent): reviews the fix and posts it on GitHub.\n"
-    "A three-agent Tribunal (Advocate, Devil's Advocate, Judge) checks every high-stakes verdict. "
+    "- **Vulnerability management** (Vuln Agent): audits repositories for malware, job-interview lures, leaked secrets (all 221 gitleaks rules), GuardDog npm heuristics and compromised dependencies on OSV.\n"
+    "- **Email security** (Phish Agent): about 65 detections, including Sublime Security rules for BEC, callback phishing and HTML smuggling, with MITRE ATT&CK classification.\n"
+    "- **Threat intelligence** (Threat Intel Agent): IPs, domains, URLs, hashes, packages and CVEs across 13 sources, including VirusTotal, NVD, FIRST EPSS and the CISA exploited-vulnerabilities catalog. Triages whole alerts.\n"
+    "- **Offensive testing** (OffSec Agent): external recon with OWASP ZAP baseline rules, nuclei exposure checks and email-domain posture, plus a paid ARTEX autonomous pentest on authorized hosts.\n"
+    "- **Remediation** (Patch Agent): Renovate-style safe versions, lockfile and overrides plans, and Dependabot-style pull requests.\n"
+    "- **Secure code review** (Review Agent): 46 security checks per pull request, posted on GitHub.\n"
+    "A three-agent Tribunal (Advocate, Devil's Advocate, Judge) checks every Vuln, Phish and Review verdict. "
     "Lead runs all of them in one request: `Run a full security audit of <owner/repo>. I am authorized to test this target`."
 )
 

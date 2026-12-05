@@ -212,48 +212,94 @@ def pr_title(pins: list[RemediationPin]) -> str:
     return f"fix(deps): pin {parts} [security]"
 
 
-def pr_body(plan: RemediationPlan, files: list[str], lock_notes: list[str] | None = None) -> str:
-    """Dependabot/Renovate-style security PR body."""
-    rows = []
+def pr_body(
+    plan: RemediationPlan, files: list[str], lock_notes: list[str] | None = None, meta: dict | None = None
+) -> str:
+    """Dependabot/Renovate-style security PR body.
+
+    ``meta`` is the dict from ``bluedesk.skills.patch_plan.plan_remediation``
+    (change type, confidence, release links, overrides, labels). Without it the
+    body is built from the pins alone.
+    """
+    from bluedesk.skills.patch_versions import breaking, change_type
+
+    info = {p.get("name"): p for p in (meta or {}).get("pins", []) if isinstance(p, dict)}
+    rows, links, malicious = [], [], []
     for pin in plan.pins:
-        links = ", ".join(f"[{i}]({advisory_url(i)})" for i in pin.ids) or "n/a"
+        extra = info.get(pin.name, {})
+        adv = ", ".join(f"[{i}]({advisory_url(i)})" for i in pin.ids) or "n/a"
+        kind = extra.get("change_type") or change_type(pin.from_version, pin.to_version)
+        is_mal = bool(extra.get("malicious")) or pin.source == "bluedesk" or any(i.upper().startswith("MAL-") for i in pin.ids)
+        if is_mal:
+            malicious.append(pin)
+        if extra.get("breaking") or breaking(pin.from_version, pin.to_version):
+            kind += " (breaking change risk)"
+        confidence = extra.get("confidence") or ("high" if pin.source == "bluedesk" else "medium")
+        state = "malicious" if is_mal else "vulnerable"
         rows.append(
-            f"| `{pin.name}` | `{pin.from_version}` (malicious) | `{pin.to_version}` | {links} |"
+            f"| `{pin.name}` | `{pin.from_version}` ({state}) | `{pin.to_version}` | {kind} | {adv} | {confidence} |"
         )
+        link = extra.get("compare_url") or extra.get("release_notes_url")
+        if link:
+            label = "compare" if extra.get("compare_url") else "release notes"
+            links.append(f"- `{pin.name}` {pin.to_version}: [{label}]({link})"
+                         + (f". {extra['newer_clean']} is also clean; take it later in a normal update." if extra.get("newer_clean") else ""))
+    labels = (meta or {}).get("labels") or ["security", "dependencies"]
     lines = [
         "<!-- bluedesk:remediation -->",
         "## BlueDesk security remediation",
         "",
         f"This PR pins {len(plan.pins)} npm package{'s' if len(plan.pins) != 1 else ''} away from "
-        "known-malicious releases (the September 2025 npm account-takeover wave). "
-        "Each fix is an **exact pin to the last clean release**, not a range and not a bump, "
-        "so the install is reproducible and the compromised tarball cannot be re-resolved.",
+        "known-malicious or vulnerable releases. "
+        "Each fix is an **exact pin to the nearest safe release**, not a range, "
+        "so the install is reproducible and the bad tarball cannot be re-resolved.",
         "",
-        "| Package | Bad version | Fixed version | Advisories |",
-        "| --- | --- | --- | --- |",
+        "| Package | From | To | Change type | Advisory | Confidence |",
+        "| --- | --- | --- | --- | --- | --- |",
         *rows,
         "",
         "**Files changed:** " + ", ".join(f"`{f}`" for f in files),
+        "**Labels:** " + ", ".join(f"`{l}`" for l in labels),
     ]
+    if links:
+        lines += ["", "### Release notes", "", *links]
+    if malicious:
+        names = ", ".join(f"`{p.name}@{p.from_version}`" for p in malicious)
+        lines += [
+            "",
+            "### Why this is urgent",
+            "",
+            f"{names} {'is a' if len(malicious) == 1 else 'are'} **malicious release{'s' if len(malicious) != 1 else ''}** "
+            "(MAL- advisory: the package account was taken over and the tarball carries attacker code), "
+            "not an ordinary bug. Code runs at import time on every machine and CI job that installed it, "
+            "so the exposure started at install, not at merge. Merge this first, then work the aftercare list.",
+        ]
+    overrides = (meta or {}).get("overrides") or {}
+    if overrides:
+        lines += ["", "**npm overrides added** for transitive copies: `" + json.dumps(overrides) + "`"]
     if lock_notes:
         lines += ["", "<details><summary>Lockfile changes</summary>", "", *[f"- {n}" for n in lock_notes], "", "</details>"]
     if plan.unresolved:
         lines += ["", "**Flagged without a known fix (not changed here):** "
                   + ", ".join(f"`{u['name']}@{u['from']}`" for u in plan.unresolved)]
+    names = " ".join(p.name for p in plan.pins)
     lines += [
         "",
         "### Aftercare checklist",
         "",
         "- [ ] Do **not** run `npm install` on the old tree. After merge, run `npm cache clean --force` and `npm ci` from a clean cache / fresh CI runner.",
-        "- [ ] Check `package-lock.json` (or your lockfile) resolves only the fixed versions: `npm ls "
-        + " ".join(p.name for p in plan.pins) + "`.",
+        f"- [ ] Check the lockfile resolves only the fixed versions: `npm ls {names}`.",
         "- [ ] Rotate any npm, GitHub, cloud and crypto-wallet tokens that a machine or CI job with the bad versions installed could read.",
+        "- [ ] Search CI logs for installs during the exposure window (from the bad release's publish time until this merge) "
+        f"and list every job that resolved {', '.join(f'{p.name}@{p.from_version}' for p in plan.pins)}.",
+        "- [ ] Purge dependency caches (CI `~/.npm` cache keys, Docker layer caches, artifact proxies) that may hold the bad tarball.",
         "- [ ] Rebuild and redeploy any artifact or container image built while the bad versions were installed.",
+        "- [ ] Add `npm audit signatures` to CI and publish with npm provenance (`npm publish --provenance`) so tampered releases fail the build.",
         "- [ ] Bump past the pin later (e.g. a newer clean release) in a normal dependency update, once this is merged.",
         "",
         "### How this was produced",
         "",
-        "Advisory data: BlueDesk Vuln Agent table + [OSV.dev](https://osv.dev). "
+        "Advisory data: BlueDesk Vuln Agent table + [OSV.dev](https://osv.dev). Versions: npm registry, filtered against OSV. "
         "PR shape modeled on Dependabot security updates, Renovate vulnerability alerts and OSV-Scanner guided remediation.",
         "",
         "---",

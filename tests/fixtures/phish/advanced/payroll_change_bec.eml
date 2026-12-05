@@ -1,0 +1,27 @@
+Received: from EUR05-AM6-obe.outbound.protection.outlook.com
+ (mail-am6eur05olkn2011.outbound.protection.outlook.com [40.92.18.11]) by
+ mx.acme-corp.example with ESMTPS; Sat, 5 Dec 2026 06:02:10 +0000
+Authentication-Results: mx.acme-corp.example; spf=pass
+ smtp.mailfrom=outlook.com; dkim=pass header.d=outlook.com; dmarc=pass
+ header.from=outlook.com
+From: "Jordan Lee" <jordan.lee.acme@outlook.com>
+Reply-To: jordanlee.payroll@proton.me
+To: payroll@acme-corp.example
+Subject: Direct deposit update
+Date: Sat, 05 Dec 2026 06:02:08 +0000
+Message-ID: <PAXP193MB2201.4471@PAXP193MB2201.EURP193.PROD.OUTLOOK.COM>
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: quoted-printable
+MIME-Version: 1.0
+
+Hi,
+
+I recently changed banks and I need to update my direct deposit information b=
+efore the next payroll run.
+Can you tell me what you need from me, or send the form? I would like this do=
+ne today if possible.
+
+Please keep this between us for now, I am in a meeting most of the day.
+
+Thanks,
+Jordan Lee

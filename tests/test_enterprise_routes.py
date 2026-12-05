@@ -130,7 +130,7 @@ class AuditPipelineTest(unittest.TestCase):
         with mock.patch("bluedesk.patch.Patch.open_remediation_pr") as open_pr:
             text = orchestrator._step_patch(state)
         open_pr.assert_not_called()
-        self.assertIn("debug 4.4.2 -> 4.4.1", text)
+        self.assertIn("debug@4.4.1", text.replace("`", ""))
         self.assertIn("no PR was opened", text)
 
     def test_no_consent_means_offsec_touches_nothing(self):

@@ -7,7 +7,8 @@ Rules are ports of public detection logic, credited per rule:
     code-execution, download-executable)
   - Socket.dev alert categories (obfuscated code, high-entropy strings, minified code, git/http deps, typosquat)
   - Published YARA strings for BeaverTail / InvisibleFerret / OtterCookie (Unit 42, eSentire, Silent Push)
-  - gitleaks secret regexes
+  - gitleaks secret rules: the full default config (MIT, https://github.com/gitleaks/gitleaks), see vuln_secrets.py
+  - GuardDog npm source and metadata heuristics (Apache-2.0, https://github.com/DataDog/guarddog), see vuln_guarddog.py
   - VS Code tasks.json runOn:folderOpen autorun (bluedesk.logic.scan_repo_source)
 """
 
@@ -26,6 +27,7 @@ import urllib.request
 from dataclasses import dataclass, field
 
 from bluedesk.logic import scan_repo_source
+from bluedesk.skills import vuln_guarddog, vuln_secrets
 from bluedesk.skills.supply_chain import audit_package_json
 
 MAX_DOWNLOAD = 40 * 1024 * 1024
@@ -60,6 +62,7 @@ class Finding:
     source: str
     description: str = ""
     category: str = "malware"  # malware | supply-chain | secret
+    cwe: str = ""
 
 
 @dataclass
@@ -71,6 +74,7 @@ class RepoScanReport:
     files_scanned: int = 0
     packages: list[dict] = field(default_factory=list)
     error: str = ""
+    appsec: dict = field(default_factory=dict)
 
 
 # --------------------------------------------------------------------------- repo reference
@@ -499,6 +503,8 @@ _SECRET_RULES: tuple[tuple[str, str, re.Pattern], ...] = (
     ("private-key", "Private key block", re.compile(r"-----BEGIN[ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----")),
 )
 
+_SECRET_RULE_IDS = frozenset(r[0] for r in _SECRET_RULES)
+
 # BeaverTail / InvisibleFerret YARA strings (Unit 42, eSentire, Silent Push write-ups).
 _IOC_DISTINCT = ("/pdown", ".npl", "p.zi", "p2.zip", "/.n2", ".n2/", "/clw", "/brow", "/mclip")
 _IOC_ROUTES = ("/client/", "/keys", "/uploads", "/payload")
@@ -506,19 +512,38 @@ _JSON_STAGERS = ("jsonkeeper.com", "jsonsilo.com", "api.npoint.io", "npoint.io",
 _STRING_LIT = re.compile(r"[\"'`]([A-Za-z0-9+/=_\-]{120,})[\"'`]")
 
 
+# CWE for the built-in rules (gitleaks and GuardDog hits carry their own).
+_CWE = {
+    "remote-code-loader": "CWE-94", "function-constructor": "CWE-95", "decode-env-url": "CWE-506",
+    "npm-serialize-environment": "CWE-526", "npm-exfiltrate-sensitive-data": "CWE-200",
+    "npm-silent-process-execution": "CWE-78", "child-process-exec": "CWE-78", "download-executable": "CWE-494",
+    "shady-links": "CWE-829", "hidden-whitespace-code": "CWE-506", "env-base64-url": "CWE-506",
+    "hex-encoded-strings": "CWE-506", "high-entropy-string": "CWE-506", "minified-in-source": "CWE-506",
+    "code-in-binary-file": "CWE-506", "require-binary-asset": "CWE-506", "beavertail-strings": "CWE-506",
+    "vscode-folderopen-autorun": "CWE-829", "vscode-hidden-task": "CWE-829", "vscode-base64-url": "CWE-506",
+    "npm-exec-base64": "CWE-95", "vscode-inline-node-fetch": "CWE-829", "vscode-allow-automatic-tasks": "CWE-829",
+    "npm-install-script": "CWE-829", "known-malicious-dependency": "CWE-506", "vulnerable-dependency": "CWE-1395",
+    "typosquat-dependency": "CWE-1357", "non-registry-dependency": "CWE-494", "lockfile-non-registry": "CWE-494",
+}
+
+
 class _Collector:
     def __init__(self) -> None:
         self.findings: list[Finding] = []
         self._per_rule_file: dict[tuple[str, str], int] = {}
+        self.where: set[tuple[str, str, int]] = set()  # (rule_id, path, line) already reported
 
-    def add(self, rule_id, severity, title, path, line, snippet, mitre, source, description="", category="malware"):
+    def add(self, rule_id, severity, title, path, line, snippet, mitre, source, description="", category="malware", cwe=""):
+        self.where.add((rule_id, path, int(line)))
         key = (rule_id, path)
         count = self._per_rule_file.get(key, 0)
         self._per_rule_file[key] = count + 1
         if count >= 3:  # keep the report readable
             return
+        if not cwe:
+            cwe = "CWE-798" if category == "secret" else _CWE.get(rule_id, "")
         self.findings.append(
-            Finding(rule_id, severity, title, path, int(line), make_snippet(snippet), mitre, source, description, category)
+            Finding(rule_id, severity, title, path, int(line), make_snippet(snippet), mitre, source, description, category, cwe)
         )
 
 
@@ -832,6 +857,65 @@ def _scan_lockfile(path: str, content: str, out: _Collector) -> None:
             )
 
 
+# --------------------------------------------------------------------------- gitleaks + GuardDog
+
+def _run_gitleaks(path: str, content: str, out: _Collector) -> int:
+    """gitleaks default rules. Skips a line a built-in secret rule already reported. Returns raw hit count."""
+    hits = vuln_secrets.scan_secrets(path, content)
+    if not hits:
+        return 0
+    lines = content.split("\n")
+    legacy = {(p, ln) for rid, p, ln in out.where if rid in _SECRET_RULE_IDS}
+    for hit in hits:
+        if (path, hit.line) in legacy:
+            continue
+        raw = lines[hit.line - 1] if 0 < hit.line <= len(lines) else ""
+        out.add(
+            hit.rule_id,
+            hit.severity,
+            f"Hard-coded secret ({hit.rule_id}, value {hit.redacted})",
+            path,
+            hit.line,
+            vuln_secrets.redact_line(raw, hit.secret)[:300],
+            hit.mitre,
+            f"gitleaks {hit.rule_id}",
+            hit.description + " Revoke and rotate it.",
+            "secret",
+            hit.cwe,
+        )
+    return len(hits)
+
+
+def _run_guarddog_source(path: str, content: str, out: _Collector) -> int:
+    hits = vuln_guarddog.scan_source(path, content)
+    noisy = _noisy(path)
+    count = 0
+    for hit in hits:
+        if noisy and hit.rule_id in ("npm-obfuscation", "npm-api-obfuscation", "shady-links"):
+            continue  # vendor bundles and dist output are not hand-written lures
+        count += 1
+        if (hit.rule_id, path, hit.line) in out.where:
+            continue
+        out.add(hit.rule_id, hit.severity, hit.title, path, hit.line, hit.snippet, hit.mitre,
+                f"GuardDog {hit.rule_id}", hit.description, hit.category, hit.cwe)
+    return count
+
+
+def _run_guarddog_metadata(path: str, content: str, files: dict[str, str], out: _Collector) -> int:
+    folder = path.rsplit("/", 1)[0] + "/" if "/" in path else ""
+    readme = any(p.lower().startswith(folder.lower() + "readme") and "/" not in p[len(folder):] for p in files)
+    hits = vuln_guarddog.scan_package_json(path, content, readme_present=readme)
+    taken = {(p, ln) for rid, p, ln in out.where if rid in ("non-registry-dependency", "typosquat-dependency")}
+    for hit in hits:
+        if (hit.rule_id, path, hit.line) in out.where:
+            continue
+        if hit.rule_id == "direct_url_dependency" and (path, hit.line) in taken:
+            continue  # the Socket-style dependency check already reported this line
+        out.add(hit.rule_id, hit.severity, hit.title, path, hit.line, hit.snippet, hit.mitre,
+                f"GuardDog {hit.rule_id}", hit.description, hit.category, hit.cwe)
+    return len(hits)
+
+
 # --------------------------------------------------------------------------- scan + verdict
 
 def _offline() -> bool:
@@ -869,6 +953,7 @@ def scan_files(files: dict[str, str], online: bool | None = None) -> RepoScanRep
     out = _Collector()
     packages: list[dict] = []
     clean_files = {str(p).replace("\\", "/").lstrip("/"): c for p, c in files.items() if isinstance(c, str)}
+    gitleaks_hits = guarddog_hits = 0
     for path, content in sorted(clean_files.items()):
         if _skip_path(path):
             continue
@@ -878,14 +963,29 @@ def scan_files(files: dict[str, str], online: bool | None = None) -> RepoScanRep
         _scan_file_level(path, content, out)
         if base == "package.json" and len([p for p in packages if p.get("file")]) < 400:
             packages.extend(_scan_package_json(path, content, out, online))
+            guarddog_hits += _run_guarddog_metadata(path, content, clean_files, out)
         elif base in ("package-lock.json", "yarn.lock", "npm-shrinkwrap.json"):
             _scan_lockfile(path, content, out)
+        try:
+            gitleaks_hits += _run_gitleaks(path, content, out)
+            guarddog_hits += _run_guarddog_source(path, content, out)
+        except Exception:  # noqa: BLE001 - a rule bug must never sink the whole scan
+            pass
     _scan_vscode(clean_files, out)
     findings = out.findings
     findings.sort(key=lambda f: (_SEV_ORDER.index(f.severity) if f.severity in _SEV_ORDER else 9, f.file, f.line))
     report.findings = findings
     report.packages = packages
     report.score, report.verdict = _score_and_verdict(findings)
+    secret_hits = sum(1 for f in findings if f.category == "secret")
+    report.appsec = {
+        "gitleaks_rules": vuln_secrets.RULE_COUNT,
+        "gitleaks_skipped": vuln_secrets.SKIPPED_COUNT,
+        "gitleaks_hits": max(gitleaks_hits, secret_hits),
+        "guarddog_heuristics": vuln_guarddog.HEURISTIC_COUNT,
+        "guarddog_hits": max(guarddog_hits, sum(1 for f in findings if f.source.startswith("GuardDog"))),
+        "lure_hits": sum(1 for f in findings if f.category == "malware" and not f.source.startswith("GuardDog")),
+    }
     return report
 
 
@@ -979,19 +1079,30 @@ def format_repo_report(report: RepoScanReport, detail: str = "full") -> str:
         lines += ["", "**What we found**"]
         for f, nums in groups[: 3 if short else 5]:
             more = f" and {len(nums) - 1} more lines" if len(nums) > 1 else ""
-            lines.append(f"- {f.severity.capitalize()}: {f.title} at `{f.file}:{nums[0]}`{more} (MITRE {f.mitre})")
+            tags = f"{f.cwe}, MITRE {f.mitre}" if f.cwe and not short else f"MITRE {f.mitre}"
+            lines.append(f"- {f.severity.capitalize()}: {f.title} at `{f.file}:{nums[0]}`{more} ({tags})")
     lines += ["", "**What to do now**"]
     lines += [f"{i}. {s}" for i, s in enumerate(steps[: 2 if short else 4], 1)]
 
     osv = {p.get("osv") for p in report.packages}
-    sources = ["static rules for malware, secrets and supply-chain abuse"]
+    appsec = report.appsec or {}
+    sources = ["gitleaks", "GuardDog heuristics"] if short else [
+        f"gitleaks ({appsec.get('gitleaks_rules', vuln_secrets.RULE_COUNT)} rules)",
+        f"GuardDog heuristics ({appsec.get('guarddog_heuristics', vuln_guarddog.HEURISTIC_COUNT)})"]
     if report.packages:
         sources.append("OSV.dev" if "checked" in osv else "local advisory table")
+    sources.append("BlueDesk lure rules")
     footer = ["", "Checked by: " + ", ".join(sources) + "."]
     if short:
         return "\n".join(lines + footer)
 
     details = ["", "**Details**", f"- Scanned {report.files_scanned} files and found {len(report.findings)} issues."]
+    if appsec:
+        osv_note = f"{len(report.packages)} deps" + ("" if "checked" in osv else " (local table)")
+        details.append(
+            f"- AppSec summary: gitleaks: {appsec.get('gitleaks_rules', 0)} rules, {appsec.get('gitleaks_hits', 0)} hits; "
+            f"GuardDog: {appsec.get('guarddog_heuristics', 0)} heuristics, {appsec.get('guarddog_hits', 0)} hits; "
+            f"OSV: {osv_note}; BlueDesk lure rules: {appsec.get('lure_hits', 0)} hits.")
     if report.packages:
         flagged = [p for p in report.packages if p.get("advisories") or p.get("issues")]
         note = "OSV live" if "checked" in osv else ("OSV unreachable, local table only" if "unreachable" in osv else "local table")

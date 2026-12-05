@@ -11,7 +11,15 @@ from __future__ import annotations
 
 from bluedesk import github_pr as gh
 from bluedesk.logic import ReviewVerdict, rereview
-from bluedesk.skills.pr_review import evaluate, render_chat, render_markdown
+from bluedesk.skills.pr_review import (
+    DIFF_RULE_COUNT,
+    TOTAL_CHECKS,
+    evaluate,
+    render_chat,
+    render_findings,
+    render_fixes,
+    render_markdown,
+)
 
 NAME = "Review Agent"
 
@@ -53,16 +61,41 @@ class Review:
 
         result = evaluate(files, base_pkg, head_pkg, head_lock)
         url = pr.get("html_url") or f"https://github.com/{owner}/{name}/pull/{number}"
-        bottom = ("The fix is safe to merge. Every check passed." if result.verdict == "APPROVE"
-                  else "Do not merge yet. Fix the failed checks below first.")
+        blocking = result.blocking
+        failed = [c for c in result.checks if not c.ok]
+        if result.verdict == "APPROVE":
+            bottom = ("The checklist passed, but the diff rules did not run, so review the code by hand."
+                      if result.rules_error else
+                      "The change is safe to merge. Every check passed and the diff rules found nothing."
+                      if not result.findings else
+                      f"The change is safe to merge. Every check passed; {len(result.findings)} lower-severity note(s) below are worth a look.")
+        else:
+            why = []
+            if failed:
+                why.append(f"{len(failed)} checklist check(s) failed")
+            if blocking:
+                why.append(f"{len(blocking)} high or critical finding(s) on added lines")
+            bottom = "Do not merge yet: " + " and ".join(why) + "."
         lines = [
             f"**{self.name}: {result.verdict} ({result.passed}/{len(result.checks)} checks passed)** for PR #{number} {url}",
             "",
             bottom,
             "",
+            (f"Ran {TOTAL_CHECKS} security checks: {len(result.checks)} checklist checks and {DIFF_RULE_COUNT} diff rules "
+             f"over {result.added_lines} added lines. {len(result.findings)} finding(s), {len(blocking)} high or critical.")
+            if not result.rules_error
+            else f"Ran {len(result.checks)} checklist checks. The {DIFF_RULE_COUNT} diff rules did not run (internal error).",
+            "",
             "**Checks**",
             render_chat(result),
         ]
+        if result.findings:
+            lines += ["", "**What we found**", render_findings(result.findings, 8)]
+            lines += ["", "**What to fix**" if blocking else "**What to do now**", render_fixes(result.findings, 4)]
+            if len(result.findings) > 8:
+                rest = result.findings[8:]
+                lines += ["", "**Details**", f"{len(rest)} more: " + ", ".join(f"{f.rule_id} {f.where}" for f in rest[:20])
+                          + (" and more, see the GitHub review." if len(rest) > 20 else ".")]
         if post:
             if not token:
                 lines.append("Not posted: GITHUB_TOKEN is not set.")

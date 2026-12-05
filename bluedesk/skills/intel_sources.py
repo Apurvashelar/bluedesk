@@ -50,6 +50,8 @@ CACHE_TTL_S = 600.0
 NEW_DOMAIN_DAYS = 30
 
 HIT, CLEAN, NOT_SEEN, NO_KEY, ERROR, SKIPPED = "hit", "clean", "not_seen", "no_key", "error", "skipped"
+CONTEXT = "context"  # pivot lookups (DNS): shown in Details, never counted as a consulted source
+PIVOT_PROVIDER = "DNS pivots"
 _CONSULTED = {HIT, CLEAN, NOT_SEEN}
 
 
@@ -61,6 +63,7 @@ class SourceResult:
     severity: int = 0  # 0 info/none, 1 low, 2 suspicious, 3 malicious
     link: str = ""
     called: bool = False
+    data: dict = field(default_factory=dict)  # structured extras: first/last seen, ASN, tags, CVSS...
 
 
 @dataclass
@@ -71,6 +74,12 @@ class IntelReport:
     score: int = 0
     results: list[SourceResult] = field(default_factory=list)
     summary: str = ""
+    confidence: str = ""  # low | medium | high (independent source families that agree)
+    confidence_note: str = ""
+    techniques: list[tuple[str, str, str]] = field(default_factory=list)  # (ATT&CK id, name, why)
+    first_seen: str = ""
+    last_seen: str = ""
+    pivots: list[str] = field(default_factory=list)
 
 
 # ---------------------------------------------------------------- classify
@@ -81,6 +90,7 @@ _HEX = re.compile(r"^[A-Fa-f0-9]+$")
 _DOMAIN = re.compile(r"^(?=.{1,253}$)(?:[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9-]{1,59})$")
 _EMAIL = re.compile(r"^[^@\s]+@((?:[a-z0-9-]+\.)+[a-z]{2,63})$", re.I)
 _SCHEME = re.compile(r"^[a-z][a-z0-9+.-]*://", re.I)
+_CVE = re.compile(r"^CVE-\d{4}-\d{4,}$", re.I)
 
 
 def _refang(text: str) -> str:
@@ -95,10 +105,12 @@ def _refang(text: str) -> str:
 
 
 def classify_ioc(text: str) -> tuple[str, str]:
-    """Return (kind, normalized). kind is url|domain|ipv4|ipv6|sha256|sha1|md5|npm|pypi|email|unknown."""
+    """Return (kind, normalized). kind is url|domain|ipv4|ipv6|sha256|sha1|md5|npm|pypi|email|cve|unknown."""
     value = _refang(text)
     if not value:
         return "unknown", ""
+    if _CVE.match(value):
+        return "cve", value.upper()
     lowered = value.lower()
     if lowered.startswith("pypi:"):
         rest = value[5:].strip()
@@ -209,10 +221,13 @@ _CACHE_LOCK = threading.Lock()
 
 
 def _reset_state() -> None:
-    """Clear the TTL cache and refill the VirusTotal bucket (tests)."""
+    """Clear the TTL caches (provider results, CISA KEV catalog) and refill the VirusTotal bucket (tests)."""
     with _CACHE_LOCK:
         _CACHE.clear()
     _VT_BUCKET.reset()
+    from bluedesk.skills import intel_cve
+
+    intel_cve.reset_kev()
 
 
 def _cache_get(provider: str, ioc: str) -> SourceResult | None:
@@ -324,9 +339,11 @@ def _vt(kind: str, value: str, key: str, timeout: float) -> SourceResult:
     data = _dict(_dict(payload).get("data"))
     if kind == "url" and isinstance(data.get("id"), str) and data["id"]:
         link = gui + "url/" + data["id"]
-    stats = _dict(_dict(data.get("attributes")).get("last_analysis_stats"))
+    attributes = _dict(data.get("attributes"))
+    stats = _dict(attributes.get("last_analysis_stats"))
+    extra = _vt_extra(attributes)
     if not stats:
-        return SourceResult(name, NOT_SEEN, "no analysis yet", 0, link, True)
+        return SourceResult(name, NOT_SEEN, "no analysis yet", 0, link, True, extra)
     malicious = int(stats.get("malicious") or 0)
     suspicious = int(stats.get("suspicious") or 0)
     total = sum(int(v) for v in stats.values() if isinstance(v, int))
@@ -334,10 +351,36 @@ def _vt(kind: str, value: str, key: str, timeout: float) -> SourceResult:
     if suspicious:
         detail += f", {suspicious} suspicious"
     if malicious >= 3:
-        return SourceResult(name, HIT, detail, 3, link, True)
+        return SourceResult(name, HIT, detail, 3, link, True, extra)
     if malicious >= 1:
-        return SourceResult(name, HIT, detail, 2, link, True)
-    return SourceResult(name, CLEAN, detail, 1 if suspicious else 0, link, True)
+        return SourceResult(name, HIT, detail, 2, link, True, extra)
+    return SourceResult(name, CLEAN, detail, 1 if suspicious else 0, link, True, extra)
+
+
+def _epoch_day(value: object) -> str:
+    if isinstance(value, (int, float)) and value > 0:
+        return datetime.fromtimestamp(value, timezone.utc).date().isoformat()
+    return ""
+
+
+def _vt_extra(attributes: dict) -> dict:
+    extra: dict = {}
+    first = attributes.get("first_submission_date") or attributes.get("first_seen_date") or attributes.get("creation_date")
+    if _epoch_day(first):
+        extra["first_seen"] = _epoch_day(first)
+    if _epoch_day(attributes.get("last_submission_date")):
+        extra["last_seen"] = _epoch_day(attributes.get("last_submission_date"))
+    if isinstance(attributes.get("asn"), int):
+        extra["asn"] = f"AS{attributes['asn']}" + (f" {attributes['as_owner']}" if attributes.get("as_owner") else "")
+    if isinstance(attributes.get("network"), str):
+        extra["network"] = attributes["network"]
+    tags = [str(t).lower() for t in _list(attributes.get("tags"))]
+    if tags:
+        extra["tags"] = tags[:10]
+    categories = " ".join(str(v).lower() for v in _dict(attributes.get("categories")).values())
+    if "phish" in categories:
+        extra["phishing"] = True
+    return extra
 
 
 def _urlscan(kind: str, value: str, key: str, timeout: float) -> SourceResult:
@@ -377,11 +420,22 @@ def _abuseipdb(kind: str, value: str, key: str, timeout: float) -> SourceResult:
         return SourceResult(name, ERROR, "bad response", 0, link, True)
     reports = int(data.get("totalReports") or 0)
     detail = f"abuse confidence {score}%, {reports} reports"
+    extra: dict = {}
+    if data.get("isTor") is True:
+        extra["tor"] = True
+        detail += ", Tor exit node"
+    if isinstance(data.get("lastReportedAt"), str) and data["lastReportedAt"]:
+        extra["last_seen"] = data["lastReportedAt"][:10]
+    if data.get("isp"):
+        extra["isp"] = str(data["isp"])
+    hostnames = [str(h) for h in _list(data.get("hostnames")) if h]
+    if hostnames:
+        extra["hostnames"] = hostnames[:3]
     if score >= 50:
-        return SourceResult(name, HIT, detail, 2, link, True)
+        return SourceResult(name, HIT, detail, 2, link, True, extra)
     if reports == 0:
-        return SourceResult(name, NOT_SEEN, detail, 0, link, True)
-    return SourceResult(name, CLEAN, detail, 1 if score >= 25 else 0, link, True)
+        return SourceResult(name, NOT_SEEN, detail, 0, link, True, extra)
+    return SourceResult(name, CLEAN, detail, 1 if score >= 25 else 0, link, True, extra)
 
 
 def _otx(kind: str, value: str, key: str, timeout: float) -> SourceResult:
@@ -405,9 +459,16 @@ def _otx(kind: str, value: str, key: str, timeout: float) -> SourceResult:
     count = _dict(payload.get("pulse_info")).get("count")
     if not isinstance(count, int):
         return SourceResult(name, ERROR, "bad response", 0, link, True)
+    extra: dict = {}
+    if isinstance(payload.get("asn"), str) and payload["asn"]:
+        extra["asn"] = payload["asn"]
+    created = sorted(str(_dict(p).get("created") or "")[:10] for p in _list(_dict(payload.get("pulse_info")).get("pulses")))
+    created = [c for c in created if c]
+    if created:
+        extra["first_seen"], extra["last_seen"] = created[0], created[-1]
     if count > 0:
-        return SourceResult(name, HIT, f"{count} OTX pulse{'s' if count != 1 else ''}", 2, link, True)
-    return SourceResult(name, NOT_SEEN, "0 OTX pulses", 0, link, True)
+        return SourceResult(name, HIT, f"{count} OTX pulse{'s' if count != 1 else ''}", 2, link, True, extra)
+    return SourceResult(name, NOT_SEEN, "0 OTX pulses", 0, link, True, extra)
 
 
 def _urlhaus(kind: str, value: str, key: str, timeout: float) -> SourceResult:
@@ -420,7 +481,12 @@ def _urlhaus(kind: str, value: str, key: str, timeout: float) -> SourceResult:
         if status == "ok":
             threat = payload.get("threat") or "malware"
             detail = f"listed: {threat}, {payload.get('url_status') or 'status unknown'}"
-            return SourceResult(name, HIT, detail, 3, payload.get("urlhaus_reference") or "", True)
+            extra = {"threat": str(threat)}
+            if payload.get("date_added"):
+                extra["first_seen"] = str(payload["date_added"])[:10]
+            if payload.get("last_online"):
+                extra["last_seen"] = str(payload["last_online"])[:10]
+            return SourceResult(name, HIT, detail, 3, payload.get("urlhaus_reference") or "", True, extra)
     else:
         host = _host_of(kind, value) or value
         payload = _dict(_http("https://urlhaus-api.abuse.ch/v1/host/", timeout=timeout, headers=headers,
@@ -431,9 +497,13 @@ def _urlhaus(kind: str, value: str, key: str, timeout: float) -> SourceResult:
             online = sum(1 for item in urls if _dict(item).get("url_status") == "online")
             count = payload.get("url_count") or len(urls)
             detail = f"{count} malware URLs on this host, {online} online"
-            return SourceResult(name, HIT, detail, 3 if online else 2, payload.get("urlhaus_reference") or "", True)
+            extra = {"threat": "malware_download"}
+            if payload.get("firstseen"):
+                extra["first_seen"] = str(payload["firstseen"])[:10]
+            return SourceResult(name, HIT, detail, 3 if online else 2, payload.get("urlhaus_reference") or "", True, extra)
     if status in ("no_results", "invalid_url", "invalid_host"):
-        return SourceResult(name, NOT_SEEN, "not listed", 0, "", True)
+        search = "https://urlhaus.abuse.ch/browse.php?search=" + urllib.parse.quote(_host_of(kind, value) or value, safe="")
+        return SourceResult(name, NOT_SEEN, "not listed", 0, search, True)
     return SourceResult(name, ERROR, f"query_status {status}", 0, "", True)
 
 
@@ -454,9 +524,17 @@ def _threatfox(kind: str, value: str, key: str, timeout: float) -> SourceResult:
         malware = top.get("malware_printable") or top.get("malware") or "malware"
         threat = top.get("threat_type") or "ioc"
         link = f"https://threatfox.abuse.ch/ioc/{top.get('id')}/" if top.get("id") else ""
-        return SourceResult(name, HIT, f"{malware} ({threat}), {len(rows)} record(s)", 3, link, True)
+        extra = {"threat_type": str(threat)}
+        firsts = sorted(str(r.get("first_seen") or "")[:10] for r in rows if r.get("first_seen"))
+        lasts = sorted(str(r.get("last_seen") or "")[:10] for r in rows if r.get("last_seen"))
+        if firsts:
+            extra["first_seen"] = firsts[0]
+        if lasts:
+            extra["last_seen"] = lasts[-1]
+        return SourceResult(name, HIT, f"{malware} ({threat}), {len(rows)} record(s)", 3, link, True, extra)
     if status in ("no_result", "no_results"):
-        return SourceResult(name, NOT_SEEN, "not listed", 0, "", True)
+        search = "https://threatfox.abuse.ch/browse.php?search=ioc%3A" + urllib.parse.quote(term, safe="")
+        return SourceResult(name, NOT_SEEN, "not listed", 0, search, True)
     return SourceResult(name, ERROR, f"query_status {status}", 0, "", True)
 
 
@@ -471,9 +549,15 @@ def _malwarebazaar(kind: str, value: str, key: str, timeout: float) -> SourceRes
         signature = row.get("signature") or "unknown family"
         file_type = row.get("file_type") or "file"
         link = f"https://bazaar.abuse.ch/sample/{sha}/" if sha else ""
-        return SourceResult(name, HIT, f"sample: {signature} ({file_type})", 3, link, True)
+        extra = {"malware_file": True}
+        if row.get("first_seen"):
+            extra["first_seen"] = str(row["first_seen"])[:10]
+        if row.get("last_seen"):
+            extra["last_seen"] = str(row["last_seen"])[:10]
+        return SourceResult(name, HIT, f"sample: {signature} ({file_type})", 3, link, True, extra)
     if status in ("hash_not_found", "no_results"):
-        return SourceResult(name, NOT_SEEN, "hash not found", 0, "", True)
+        search = f"https://bazaar.abuse.ch/browse.php?search={kind}%3A{value}"
+        return SourceResult(name, NOT_SEEN, "hash not found", 0, search, True)
     return SourceResult(name, ERROR, f"query_status {status}", 0, "", True)
 
 
@@ -494,7 +578,8 @@ def _gsb(kind: str, value: str, key: str, timeout: float) -> SourceResult:
     matches = [_dict(m) for m in _list(payload.get("matches"))]
     if matches:
         kinds = sorted({str(m.get("threatType") or "THREAT") for m in matches})
-        return SourceResult(name, HIT, "flagged " + ", ".join(kinds), 3, link, True)
+        extra = {"phishing": True} if "SOCIAL_ENGINEERING" in kinds else {}
+        return SourceResult(name, HIT, "flagged " + ", ".join(kinds), 3, link, True, extra)
     return SourceResult(name, CLEAN, "no Safe Browsing match", 0, link, True)
 
 
@@ -529,7 +614,7 @@ def _osv(kind: str, value: str, key: str, timeout: float) -> SourceResult:
     first = ids[0]
     link = f"https://osv.dev/vulnerability/{first}"
     malicious = any(item.startswith("MAL-") for item in ids)
-    return SourceResult(name, HIT, detail, 3 if malicious else 2, link, True)
+    return SourceResult(name, HIT, detail, 3 if malicious else 2, link, True, {"malicious_package": malicious})
 
 
 def _rdap(kind: str, value: str, key: str, timeout: float) -> SourceResult:
@@ -552,9 +637,12 @@ def _rdap(kind: str, value: str, key: str, timeout: float) -> SourceResult:
         return SourceResult(name, NOT_SEEN, "no registration date published", 0, link, True)
     age = (datetime.now(timezone.utc) - registered).days
     when = registered.date().isoformat()
+    extra = {"registered": when}
     if age < NEW_DOMAIN_DAYS:
-        return SourceResult(name, HIT, f"newly registered (<{NEW_DOMAIN_DAYS} days): {when}, {age} days old", 2, link, True)
-    return SourceResult(name, CLEAN, f"registered {when} ({age} days old)", 0, link, True)
+        extra["new_domain"] = True
+        return SourceResult(name, HIT, f"newly registered (<{NEW_DOMAIN_DAYS} days): {when}, {age} days old", 2, link,
+                            True, extra)
+    return SourceResult(name, CLEAN, f"registered {when} ({age} days old)", 0, link, True, extra)
 
 
 def _parse_date(text: str) -> datetime | None:
@@ -573,7 +661,8 @@ def _local(kind: str, value: str) -> SourceResult:
         if row:
             ids = sorted(row[0], key=lambda item: (not item.startswith("MAL-"), item))
             severity = 3 if any(item.startswith("MAL-") for item in ids) else 2
-            return SourceResult(name, HIT, f"known-bad pin: {', '.join(ids)}; last clean {row[1]}", severity, "", True)
+            return SourceResult(name, HIT, f"known-bad pin: {', '.join(ids)}; last clean {row[1]}", severity, "", True,
+                                {"malicious_package": severity == 3})
         return SourceResult(name, NOT_SEEN, "not in local advisory table", 0, "", True)
     lowered = value.lower().rstrip("/")
     urls = {item.lower().rstrip("/") for item in _LOCAL_MALICIOUS_URLS}
@@ -583,7 +672,8 @@ def _local(kind: str, value: str) -> SourceResult:
     if host:
         for stager in _STAGER_HOSTS:
             if host == stager or host.endswith("." + stager):
-                return SourceResult(name, HIT, "known payload-stager host (paste/gist service)", 2, "", True)
+                return SourceResult(name, HIT, "known payload-stager host (paste/gist service)", 2, "", True,
+                                    {"stager": True})
         for url in urls:
             if (urllib.parse.urlsplit(url).hostname or "") == host:
                 return SourceResult(name, HIT, "host of a listed IOC URL", 3 if kind == "domain" else 2, "", True)
@@ -593,6 +683,16 @@ def _local(kind: str, value: str) -> SourceResult:
 # ---------------------------------------------------------------- registry
 
 _NET_KINDS = ("url", "domain", "ipv4", "ipv6", "email") + _HASHES
+
+
+def _lazy(module: str, attr: str) -> Callable[[str, str, str, float], SourceResult]:
+    """Adapter living in a sibling module that imports this one (avoids a circular import)."""
+    def call(kind: str, value: str, key: str, timeout: float) -> SourceResult:
+        import importlib
+
+        return getattr(importlib.import_module(f"bluedesk.skills.{module}"), attr)(kind, value, key, timeout)
+    call.__name__ = attr
+    return call
 
 
 @dataclass(frozen=True)
@@ -620,7 +720,15 @@ PROVIDERS: tuple[_Provider, ...] = (
     _Provider("urlscan.io", ("url", "domain", "ipv4", "ipv6"), "URLSCAN_API_KEY", _urlscan, False,
               "https://urlscan.io/user/signup"),
     _Provider("RDAP", ("url", "domain", "email"), "", _rdap, False, "no key"),
+    # CVE intelligence (bluedesk.skills.intel_cve): all keyless; NVD_API_KEY only raises NVD's rate limit.
+    _Provider("NVD", ("cve",), "NVD_API_KEY", _lazy("intel_cve", "nvd"), False, "optional key"),
+    _Provider("FIRST EPSS", ("cve",), "", _lazy("intel_cve", "epss"), False, "no key"),
+    _Provider("CISA KEV", ("cve",), "", _lazy("intel_cve", "kev"), False, "no key"),
 )
+
+# DNS-over-HTTPS pivots (bluedesk.skills.intel_context). Context only: never a consulted source.
+_PIVOT = _Provider(PIVOT_PROVIDER, ("url", "domain", "ipv4", "ipv6", "email"), "", _lazy("intel_context", "dns_pivots"),
+                   False, "no key")
 
 # A clean answer from these counts toward a "clean" verdict; others are context only.
 _AUTHORITATIVE_CLEAN = {"VirusTotal", "Google Safe Browsing", "OSV.dev", "AbuseIPDB"}
@@ -678,8 +786,16 @@ def _plan(kind: str, value: str) -> tuple[list[SourceResult | None], list[tuple[
             continue
         slots.append(None)
         jobs.append((len(slots) - 1, provider, key))
-    slots.append(_local(kind, value))
+    if kind != "cve":
+        slots.append(_local(kind, value))
     return slots, jobs
+
+
+def _plan_pivots(kind: str, value: str, slots: list, jobs: list) -> None:
+    if _offline() or kind not in _PIVOT.kinds:
+        return
+    slots.append(None)
+    jobs.append((len(slots) - 1, _PIVOT, ""))
 
 
 def _execute(plans: list[tuple[str, str, list, list]], budget_s: float) -> None:
@@ -708,6 +824,11 @@ def _execute(plans: list[tuple[str, str, list, list]], budget_s: float) -> None:
 
 
 def _aggregate(report: IntelReport) -> None:
+    if report.kind == "cve":
+        from bluedesk.skills import intel_cve
+
+        intel_cve.aggregate(report)
+        return
     consulted = [r for r in report.results if r.status in _CONSULTED]
     high = [r for r in consulted if r.severity >= 3]
     mid = [r for r in consulted if r.severity == 2]
@@ -737,15 +858,25 @@ def _aggregate(report: IntelReport) -> None:
 
 
 def _report(ioc: str, kind: str, value: str, slots: list) -> IntelReport:
-    report = IntelReport(ioc=value or (ioc or "").strip(), kind=kind, results=[s for s in slots if s is not None])
+    filled = [s for s in slots if s is not None]
+    pivots = [s for s in filled if s.provider == PIVOT_PROVIDER]
+    report = IntelReport(ioc=value or (ioc or "").strip(), kind=kind,
+                         results=[s for s in filled if s.provider != PIVOT_PROVIDER])
     _aggregate(report)
+    try:
+        from bluedesk.skills import intel_context
+
+        intel_context.annotate(report, pivots)
+    except Exception:  # analyst context is a bonus; never lose the verdict over it
+        pass
     return report
 
 
 def enrich_one(ioc: str, budget_s: float = 12.0) -> IntelReport:
-    """Classify one IOC and fan out to every applicable provider concurrently."""
+    """Classify one IOC and fan out to every applicable provider concurrently (plus DNS pivots)."""
     kind, value = classify_ioc(ioc)
     slots, jobs = _plan(kind, value)
+    _plan_pivots(kind, value, slots, jobs)
     _execute([(kind, value, slots, jobs)], budget_s)
     return _report(ioc, kind, value, slots)
 
@@ -772,17 +903,42 @@ def enrich_many(iocs: list[str], budget_s: float = 15.0, max_iocs: int = 10) -> 
 _ORDER = {HIT: 0, CLEAN: 1, NOT_SEEN: 2, ERROR: 3, SKIPPED: 4, NO_KEY: 5}
 
 
+# What each source actually checked, shown on its evidence line.
+_CHECKS = {
+    "VirusTotal": "AV engine verdicts",
+    "Google Safe Browsing": "Safe Browsing threat lists",
+    "URLhaus": "abuse.ch malware URL feed",
+    "ThreatFox": "abuse.ch IOC feed",
+    "MalwareBazaar": "abuse.ch malware samples",
+    "AlienVault OTX": "community threat pulses",
+    "AbuseIPDB": "abuse reports, last 90 days",
+    "urlscan.io": "public sandbox scans",
+    "RDAP": "domain registration record",
+    "OSV.dev": "advisories for this exact version",
+    "Local IOC set": "BlueDesk curated IOCs",
+    "NVD": "CVE record and CVSS",
+    "FIRST EPSS": "30-day exploitation probability",
+    "CISA KEV": "known exploited catalog",
+}
+
+
 def _detail_line(result: SourceResult) -> str:
     label = {NOT_SEEN: "not seen"}.get(result.status, result.status)
     line = f"- {result.provider}: {label}"
     if result.detail and result.detail != label:
         line += f" ({result.detail})"
+    if result.status in _CONSULTED and result.provider in _CHECKS:
+        line += f" [checked {_CHECKS[result.provider]}]"
     if result.link and result.status in _CONSULTED:
         line += f" <{result.link}>"
     return line
 
 
 def _bottom_line(report: IntelReport, shown: str) -> str:
+    if report.kind == "cve":
+        from bluedesk.skills import intel_cve
+
+        return intel_cve.bottom_line(report)
     package = report.kind in ("npm", "pypi")
     if report.verdict == "malicious":
         return (f"`{shown}` is a known-malicious package release. Do not install it." if package
@@ -797,6 +953,10 @@ def _bottom_line(report: IntelReport, shown: str) -> str:
 
 
 def _recommendation(report: IntelReport) -> list[str]:
+    if report.kind == "cve":
+        from bluedesk.skills import intel_cve
+
+        return intel_cve.patch_guidance(report)
     package = report.kind in ("npm", "pypi")
     if report.verdict == "malicious":
         if package:
@@ -811,7 +971,7 @@ def _recommendation(report: IntelReport) -> list[str]:
     if report.verdict == "clean":
         return ["No action needed. Keep normal caution."]
     if report.kind == "unknown":
-        return ["Send an npm package@version, PyPI name==version, URL, domain, IP, email or file hash."]
+        return ["Send an npm package@version, PyPI name==version, URL, domain, IP, email, file hash or CVE id."]
     return ["Check the context before you trust it. Absence of evidence is not a clean verdict."]
 
 
@@ -828,11 +988,16 @@ def format_intel(report: IntelReport) -> str:
     if ordered:
         lines += ["", "**What we found**"]
         lines.extend(_detail_line(r) for r in ordered[:5])
+    context = _context_lines(report)
+    if context:
+        lines += ["", "**Analyst context**"] + context
     lines += ["", "**What to do now**"]
     lines += [f"{i}. {step}" for i, step in enumerate(_recommendation(report), 1)]
     details = [_detail_line(r) for r in ordered[5:]]
     if report.summary:
         details.append("- Summary: " + report.summary)
+    if report.pivots:
+        details.append("- Pivots: " + "; ".join(report.pivots))
     no_key = [r.provider for r in report.results if r.status == NO_KEY]
     if no_key:
         details.append("- Not configured, so not called: " + ", ".join(no_key))
@@ -843,6 +1008,24 @@ def format_intel(report: IntelReport) -> str:
     consulted = [r.provider for r in ordered if r.status in _CONSULTED and r.called]
     lines += ["", "Checked by: " + (", ".join(consulted) if consulted else "none") + "."]
     return "\n".join(lines)
+
+
+def _context_lines(report: IntelReport) -> list[str]:
+    if report.kind == "unknown":
+        return []
+    lines = []
+    if report.confidence:
+        lines.append(f"- Confidence: {report.confidence}" + (f" ({report.confidence_note})" if report.confidence_note else ""))
+    if report.techniques:
+        lines.append("- MITRE ATT&CK hints: " + "; ".join(f"{tid} {name} ({why})" for tid, name, why in report.techniques[:3]))
+    if report.kind == "cve":
+        seen = [item for item in (report.first_seen, report.last_seen) if item]
+    else:
+        seen = ([f"first seen {report.first_seen}"] if report.first_seen else []) + \
+               ([f"last seen {report.last_seen}"] if report.last_seen else [])
+    if seen:
+        lines.append(("- Timeline: " if report.kind == "cve" else "- Activity: ") + ", ".join(seen))
+    return lines
 
 
 def enrich_lines(iocs: list[str]) -> list[str]:
@@ -858,6 +1041,9 @@ def enrich_lines(iocs: list[str]) -> list[str]:
     lines = [f"{NAME}: checked {len(reports)} indicator(s) against {', '.join(consulted) or 'the local IOC set only'}"]
     for report in reports:
         shown = _shown(report.kind, report.ioc)
+        if report.kind == "cve":
+            lines.append(f"{NAME}: {shown} {report.verdict.upper()} ({report.score}/100): {report.summary}")
+            continue
         if report.verdict in ("malicious", "suspicious"):
             hits = [r for r in report.results if r.status == HIT and r.severity >= 2]
             evidence = "; ".join(f"{r.provider}: {r.detail}" for r in hits[:3])

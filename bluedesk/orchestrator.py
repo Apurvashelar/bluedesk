@@ -139,6 +139,16 @@ def _step_patch(state: AuditState) -> str:
     if slug.lower() not in patch_repos():
         pins = ", ".join(f"{p.get('name')} {p.get('exact_version') or p.get('from')} -> {p.get('fix') or p.get('to') or '?'}" for p in state.flagged)
         state.lines["patch"] = "fix planned; repo not on the write allowlist"
+        try:
+            from bluedesk.skills.patch_plan import plan_remediation
+
+            planned = plan_remediation(state.flagged, slug=slug)
+            if planned.get("text"):
+                return planned["text"] + (
+                    "\n\nBlueDesk opens pull requests only on repositories whose owner connected it, so no PR was opened here."
+                )
+        except Exception:
+            pass
         return (
             f"**Patch Agent: fix planned** for `{slug}`: {pins}. BlueDesk opens pull requests only on repositories "
             "whose owner connected it, so no PR was opened here. Apply these pins by hand."
