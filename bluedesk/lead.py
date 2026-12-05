@@ -296,7 +296,8 @@ def handle_text(session: Session, text: str) -> tuple[str, bool]:
     return prefix + GREETING, False
 
 
-PHISH_SAMPLE = ROOT / "tests" / "fixtures" / "phish" / "m365_credential_harvest.eml"
+# Paid demo sample: carries the Google Safe Browsing test URL, so live VirusTotal / Safe Browsing / OTX hits show.
+PHISH_SAMPLE = EMAIL_FIXTURE
 
 
 def _github_target(raw: str) -> str:
@@ -520,6 +521,7 @@ async def run_full_audit(ctx: Context, sender: str, session: Session) -> None:
         message = await asyncio.to_thread(next, steps, sentinel)
         if message is sentinel:
             break
+        await asyncio.sleep(1.5)  # mailbox delivery is not ordered; spacing keeps agents in sequence
         await ctx.send(sender, create_text_chat(message))
 
 
@@ -530,6 +532,7 @@ async def _on_phish_paid(ctx: Context, sender: str, payload: dict) -> None:
 
     await ctx.send(sender, create_text_chat("Phish Agent: payment verified. Investigating: headers, links, attachments, lure analysis, threat intel..."))
     report = await asyncio.to_thread(phish_paid_report, str(payload.get("raw") or ""))
+    await asyncio.sleep(1.5)
     await ctx.send(sender, create_text_chat(report, end_session=True))
 
 

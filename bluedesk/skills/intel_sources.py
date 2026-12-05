@@ -822,15 +822,26 @@ def format_intel(report: IntelReport) -> str:
 
 
 def enrich_lines(iocs: list[str]) -> list[str]:
-    """One compact line per flagged IOC (malicious or suspicious) for the Phish agent's enrich callback."""
-    lines: list[str] = []
-    for report in enrich_many(iocs):
-        if report.verdict not in ("malicious", "suspicious"):
+    """Lines for the Phish agent's enrich callback: which sources were consulted, then one line per IOC.
+
+    Flagged IOCs carry their evidence. An IOC no source has seen says so: fresh, unlisted infrastructure
+    is itself worth knowing, and the customer should see that the paid lookups actually ran.
+    """
+    reports = enrich_many(iocs)
+    if not reports:
+        return []
+    consulted = sorted({r.provider for rep in reports for r in rep.results if r.called})
+    lines = [f"{NAME}: checked {len(reports)} indicator(s) against {', '.join(consulted) or 'the local IOC set only'}"]
+    for report in reports:
+        shown = _shown(report.kind, report.ioc)
+        if report.verdict in ("malicious", "suspicious"):
+            hits = [r for r in report.results if r.status == HIT and r.severity >= 2]
+            evidence = "; ".join(f"{r.provider}: {r.detail}" for r in hits[:3])
+            line = f"{NAME}: {shown} {report.verdict.upper()} ({report.score}/100)"
+            lines.append(line + (f" — {evidence}" if evidence else ""))
             continue
-        hits = [r for r in report.results if r.status == HIT and r.severity >= 2]
-        evidence = "; ".join(f"{r.provider}: {r.detail}" for r in hits[:3])
-        line = f"{NAME}: {_shown(report.kind, report.ioc)} {report.verdict.upper()} ({report.score}/100)"
-        lines.append(line + (f" — {evidence}" if evidence else ""))
+        notes = [f"{r.provider}: {r.detail}" for r in report.results if r.called and r.status != HIT and r.detail][:2]
+        lines.append(f"{shown}: no threat-intel hits yet, likely fresh or unlisted infrastructure" + (f" ({'; '.join(notes)})" if notes else ""))
     return lines
 
 

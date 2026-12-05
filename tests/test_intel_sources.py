@@ -455,12 +455,16 @@ class EngineTest(_Base):
         reports = enrich_many(["pastebin.com", "PASTEBIN.com", "junk !!", "a.example", "b.example"], max_iocs=2)
         self.assertEqual([r.ioc for r in reports], ["pastebin.com", "a.example"])
 
-    def test_enrich_lines_only_flagged_and_defanged(self):
+    def test_enrich_lines_cover_every_ioc_and_defang(self):
         os.environ["BLUEDESK_OFFLINE"] = "1"
         lines = enrich_lines(["https://testsafebrowsing.appspot.com/s/phishing.html", "example.org"])
-        self.assertEqual(len(lines), 1)
-        self.assertIn("MALICIOUS", lines[0])
-        self.assertIn("hxxps://testsafebrowsing[.]appspot[.]com", lines[0])
+        self.assertEqual(len(lines), 3)
+        self.assertIn("checked 2 indicator(s)", lines[0])
+        self.assertIn("MALICIOUS", lines[1])
+        self.assertIn("hxxps://testsafebrowsing[.]appspot[.]com", lines[1])
+        self.assertIn("example[.]org", lines[2])
+        self.assertIn("no threat-intel hits", lines[2])
+        self.assertNotRegex(lines[2], r"[1-9]\d*/\d+ engines")
 
 
 class AggregationTest(unittest.TestCase):

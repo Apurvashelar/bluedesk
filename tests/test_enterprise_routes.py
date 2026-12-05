@@ -36,7 +36,7 @@ class RouteTest(unittest.TestCase):
         text, done = handle_text(session, "phish scan sample")
         self.assertFalse(done)
         self.assertEqual(session.phish_action, "request_payment")
-        self.assertIn("micros0ft", session.pending_phish)
+        self.assertIn("testsafebrowsing.appspot.com", session.pending_phish)
         self.assertIn("0.005", text)
 
     def test_other_command_clears_pending_phish(self):
