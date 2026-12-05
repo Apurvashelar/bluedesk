@@ -27,7 +27,6 @@ Address: `agent1qwfnuv3u452nn8eq7wklp4jn9zlt2e06s9nlj890rr0xwvdc907dqj82yd3` · 
 - **Fake job-test repo:** paste a GitHub URL, e.g. `is https://github.com/TommyMinion/DeFi-Market safe to open?` This is a live Contagious Interview lure named by NVISO Labs. The verdict is MALICIOUS, with the decoded jsonkeeper stager and the `Function.constructor` loader at file:line.
 - **Phishing:** `check email`, or `analyze email` followed by a pasted raw email.
 - **Paid phishing investigation:** `phish scan sample`, or `phish scan <raw email>`. It costs 0.005 testnet FET (about half a cent) and adds threat-intel enrichment of every link, domain, and attachment hash.
-- **Report inbox:** forward a suspicious email to the BlueDesk desk mailbox. The verdict comes back by email.
 - **Threat intel:** `intel debug@4.4.2`, `intel <url | domain | ip | sha256>`
 - **Web baseline:** `scan kyuto-prod.onrender.com I am authorized to test this target`
 - **Paid pentest:** `deep scan kyuto.apurvashelar.me I am authorized to test this target`. It costs 0.1 testnet FET. An ARTEX worker running on the team's own machine is dispatched over the Agentverse mailbox, and findings come back to this chat.

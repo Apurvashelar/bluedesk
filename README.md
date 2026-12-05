@@ -21,7 +21,7 @@ There are seven roles behind two registered uAgents agents: Lead (hosted on Rend
 
 | Agent | Skill | Built after |
 |---|---|---|
-| Lead Agent | Routing, the `full audit` pipeline, Payment Protocol seller, report-inbox polling | |
+| Lead Agent | Routing, the `full audit` pipeline, Payment Protocol seller | |
 | Vuln Agent | Read-only GitHub tarball scan: malicious code, North Korean Contagious Interview lures, secrets, npm pins checked against live OSV | GuardDog, Socket.dev, BeaverTail YARA, gitleaks |
 | Phish Agent | Email forensics: auth results, spoofing, lookalikes, links, attachments, lure/sentiment score, MITRE T1566; paid tier adds intel enrichment | eml_analyzer, Sublime rules |
 | Threat Intel Agent | Concurrent lookups across VirusTotal, urlscan.io, AbuseIPDB, OTX, URLhaus, ThreatFox, MalwareBazaar, Safe Browsing, OSV, and RDAP | IntelOwl, Cortex, msticpy |
@@ -33,7 +33,7 @@ There are seven roles behind two registered uAgents agents: Lead (hosted on Rend
 
 1. **One prompt, every agent.** `full audit Apurvashelar/kyuto-prod I am authorized to test this target`. Vuln flags chalk 5.6.1 and debug 4.4.2 (the September 2025 npm hijack). Threat Intel confirms both on OSV. OffSec grades the live deployment. Patch opens [the fix PR](https://github.com/Apurvashelar/kyuto-prod/pull/1). Review posts its verdict on that PR.
 2. **North Korean fake job-test repo.** `is https://github.com/TommyMinion/DeFi-Market safe to open?` This is a live Contagious Interview lure named by [NVISO Labs](https://blog.nviso.eu/2025/11/13/contagious-interview-actors-now-utilize-json-storage-services-for-malware-delivery/). Vuln returns MALICIOUS with the decoded jsonkeeper stager and the `Function.constructor` loader at file:line, read from a tarball and never run.
-3. **Phishing for half a cent.** `check email` or `analyze email <raw email>` gives a free verdict. `phish scan sample` charges 0.005 testnet FET and adds threat-intel enrichment. Forwarding a suspicious email to the desk mailbox gets the verdict back by email.
+3. **Phishing for half a cent.** `check email` or `analyze email <raw email>` gives a free verdict. `phish scan sample` charges 0.005 testnet FET and adds threat-intel enrichment.
 4. **Paid pentest.** `deep scan kyuto.apurvashelar.me I am authorized to test this target` charges 0.1 testnet FET and dispatches an ARTEX run to the OffSec worker.
 
 ## Architecture
@@ -43,7 +43,6 @@ flowchart LR
     U[User / judge] --> A[ASI:One chat]
     A -->|Agent Chat Protocol| AV[Agentverse]
     AV --> L[Lead Agent on Render]
-    M[Report inbox, IMAP] --> L
     L --> V[Vuln: repo tarball + OSV]
     L --> TI[Threat Intel: VT, urlscan, abuse.ch, OTX, GSB, OSV, RDAP]
     L --> H[Phish: email forensics]
@@ -53,7 +52,7 @@ flowchart LR
     L -->|DeepScanRequest over mailbox| W[OffSec worker] --> X[ARTEX]
 ```
 
-Configuration lives in `.env.example`: free API keys, `GITHUB_TOKEN`, `GMAIL_ADDRESS` / `GMAIL_APP_PASSWORD` for the report inbox, and `PHISH_FET_AMOUNT`.
+Configuration lives in `.env.example`: free API keys, `GITHUB_TOKEN`, and `PHISH_FET_AMOUNT`.
 
 ## Authorized testing only
 
