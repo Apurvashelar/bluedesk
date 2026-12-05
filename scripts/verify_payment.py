@@ -50,7 +50,7 @@ def main() -> int:
 
     result = _fetch(tx)
     ok = result.get("code") == 0
-    print("✅ PAYMENT SUCCEEDED on Fetch.ai Dorado" if ok else f"❌ PAYMENT FAILED (code {result.get('code')})")
+    print("PAYMENT SUCCEEDED on Fetch.ai Dorado" if ok else f"PAYMENT FAILED (code {result.get('code')})")
     print(f"   tx      {tx}")
     print(f"   block   {result.get('height')}  at {result.get('timestamp')}")
     for event in result.get("events", []):

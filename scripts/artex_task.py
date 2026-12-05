@@ -41,15 +41,15 @@ def main() -> None:
     os.environ.setdefault("ARTEX_URL", "http://127.0.0.1:8787")
     task_id = sys.argv[1] if len(sys.argv) > 1 else _newest()
     task = _get(f"/api/tasks/{int(task_id)}")
-    print(f"🎯 ARTEX task {task_id}: {task.get('name')}   status: {task.get('status')}")
+    print(f"ARTEX task {task_id}: {task.get('name')}   status: {task.get('status')}")
     print(f"   target gate on: {task.get('target_gate')}")
 
-    print("\n🔒 Scope")
+    print("\nScope")
     for item in _get(f"/api/tasks/{task_id}/scope").get("scope", []):
         how = "approved by operator" if item.get("approved_by_operator") else "added by ARTEX"
         print(f"      {item.get('kind')}: {item.get('domain')}  ({how})")
 
-    print("\n🧠 What the agents wrote in the shared graph")
+    print("\nWhat the agents wrote in the shared graph")
     for node in _get("/api/exploration/graph", task=task_id).get("nodes", []):
         try:
             summary = json.loads(node.get("payload") or "{}").get("summary", "")
@@ -61,12 +61,12 @@ def main() -> None:
 
     planning = task.get("planning") or {}
     if planning.get("reason"):
-        print(f"\n🤔 Planner state: {planning.get('state')}")
+        print(f"\nPlanner state: {planning.get('state')}")
         print(_wrap(planning["reason"], 420))
 
     counts = task.get("findings") or {}
     tokens = task.get("tokens") or {}
-    print("\n📊 Findings: " + ", ".join(f"{k} {counts.get(k, 0)}" for k in ("critical", "high", "medium", "low")))
+    print("\nFindings: " + ", ".join(f"{k} {counts.get(k, 0)}" for k in ("critical", "high", "medium", "low")))
     print(f"   LLM tokens: {tokens.get('input_tokens', 0):,} in, {tokens.get('output_tokens', 0):,} out")
 
 
