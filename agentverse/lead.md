@@ -18,6 +18,7 @@ BlueDesk is a pay-per-use security team for small companies that can't afford Pr
 | **Patch Agent** | Opens a remediation pull request with exact pins, links to the advisories, and an aftercare checklist. | Dependabot, Renovate, OSV-Scanner fix |
 | **Review Agent** | Reviews the actual PR diff on GitHub as a separate deterministic step: manifest-only changes, every malicious version gone, no git or tarball deps, exact pins. It posts its verdict to the PR. | danger.js, reviewdog |
 | **Lead Agent** | Routes requests, runs the multi-agent pipeline, and handles payment on the Fetch.ai Payment Protocol. | |
+| **Tribunal** (3 sub-agents) | Before any Phish, Vuln, or Review verdict reaches you, an Advocate and a Devil's Advocate debate it in parallel and a Judge rules: UPHELD, DOWNGRADED, or ESCALATED, with a confidence score. Code enforces two limits: the panel moves a verdict at most one level and can never clear a known-bad indicator. Runs on ASI:One. | Multiagent debate (Du et al. 2023), LLM-as-a-judge (Zheng et al. 2023) |
 
 Address: `agent1qwfnuv3u452nn8eq7wklp4jn9zlt2e06s9nlj890rr0xwvdc907dqj82yd3` · Endpoint: `https://bluedesk-lead.onrender.com/submit` · Code: https://github.com/Apurvashelar/bluedesk
 
@@ -31,6 +32,22 @@ Address: `agent1qwfnuv3u452nn8eq7wklp4jn9zlt2e06s9nlj890rr0xwvdc907dqj82yd3` · 
 - **Web baseline:** `scan kyuto-prod.onrender.com I am authorized to test this target`
 - **Paid pentest:** `deep scan kyuto.apurvashelar.me I am authorized to test this target`. It costs 0.1 testnet FET. An ARTEX worker running on the team's own machine is dispatched over the Agentverse mailbox, and findings come back to this chat.
 - **Pricing:** `pricing`. **Classic demos:** `check express`, then `yes`; `scan repo`.
+
+## Sample reply
+
+```
+**Vuln Agent: MALICIOUS (100/100)** for github.com/TommyMinion/DeFi-Market
+This repository contains malware that runs when you install or open it. Do NOT clone, open in VS Code, or npm install it.
+**What we found**
+- Critical: Base64 URL in a .env file decodes to a jsonkeeper payload host at `server/config/.config.env:66`
+- Critical: HTTP response body is executed via Function.constructor at `server/controllers/productController.js:132`
+**What to do now**
+1. Do not run npm install or open the folder in VS Code.
+2. Report the repository to GitHub as a fake job-interview lure.
+**Tribunal (3 sub-agents, asi1-mini, 4.0s): UPHELD: MALICIOUS, confidence 100%**
+- Devil's advocate: The base64 string could be a configuration placeholder.
+- Judge: The stager host and remote code execution are definitive. The benign reading does not explain them.
+```
 
 ## Payments
 
