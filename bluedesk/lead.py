@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import urllib.request
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -20,6 +21,7 @@ from uagents_core.contrib.protocols.chat import (
 
 from bluedesk.review import Review
 from bluedesk.phish import Phish
+from bluedesk.github_pr import EXPRESS_BASE, EXPRESS_BRANCH, express_repo
 from bluedesk.logic import plan_commits
 from bluedesk.patch import Patch
 from bluedesk.offsec import OffSec
@@ -29,6 +31,7 @@ NAME = "Lead Agent"
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "fixtures" / "package.json"
 EXPRESS_FIXTURE = ROOT / "fixtures" / "express-compromised" / "package.json"
+EXPRESS_PACKAGE_URL = "https://raw.githubusercontent.com/Apurvashelar/express/master/package.json"
 REPO_FIXTURE = ROOT / "tests" / "fixtures" / "react-fe-exam" / ".vscode" / "tasks.json"
 EMAIL_FIXTURE = ROOT / "tests" / "fixtures" / "verify-account.eml"
 GREETING = (
@@ -50,6 +53,7 @@ class Session:
     package: dict | None = None
     stage: str = "idle"
     pending_scan: str = ""
+    pin_target: str = ""
 
 
 _sessions: dict[str, Session] = {}
@@ -57,6 +61,22 @@ _sessions: dict[str, Session] = {}
 
 def inprocess() -> bool:
     return os.environ.get("DEMO_INPROCESS", "1") != "0"
+
+
+def load_express_package() -> dict:
+    """Read the public fork's package.json. Any error uses the local fixture. Never installs it."""
+    try:
+        request = urllib.request.Request(
+            EXPRESS_PACKAGE_URL,
+            headers={"User-Agent": "bluedesk", "Accept": "application/json"},
+        )
+        with urllib.request.urlopen(request, timeout=10) as response:
+            payload = json.loads(response.read().decode())
+        if not isinstance(payload, dict):
+            raise ValueError("package.json is not an object")
+        return payload
+    except Exception:
+        return json.loads(EXPRESS_FIXTURE.read_text())
 
 
 def create_text_chat(text: str, end_session: bool = False) -> ChatMessage:
@@ -85,8 +105,9 @@ def handle_text(session: Session, text: str) -> tuple[str, bool]:
     if "email" in lowered and "check" in lowered:
         return prefix + _phish.report_email(EMAIL_FIXTURE.read_text()), True
     if lowered in {"check express", "check express fixture"}:
-        session.package = json.loads(EXPRESS_FIXTURE.read_text())
+        session.package = load_express_package()
         session.stage = "await_yes"
+        session.pin_target = "express"
         return (
             prefix
             + "Lead Agent: asking Vuln Agent about the Express fork.\n"
@@ -97,6 +118,7 @@ def handle_text(session: Session, text: str) -> tuple[str, bool]:
     if "check" in lowered and ("fixture" in lowered or "package" in lowered):
         session.package = json.loads(FIXTURE.read_text())
         session.stage = "await_yes"
+        session.pin_target = "fixture"
         return (
             prefix
             + "Lead Agent: asking Vuln Agent.\n"
@@ -108,8 +130,17 @@ def handle_text(session: Session, text: str) -> tuple[str, bool]:
         commits = plan_commits(session.package)
         first_tree = commits[0][1] if commits else session.package
         review_line = _review.report(first_tree)
-        pr_line = _patch.open_pr(session.package)
+        if session.pin_target == "express":
+            pr_line = _patch.open_pr(
+                session.package,
+                repo=express_repo(),
+                base=EXPRESS_BASE,
+                branch=EXPRESS_BRANCH,
+            )
+        else:
+            pr_line = _patch.open_pr(session.package)
         session.stage = "idle"
+        session.pin_target = ""
         trace = "\n".join(message for message, _tree in commits)
         return prefix + f"Lead Agent:\n{trace}\n{review_line}\n{pr_line}", True
     if lowered.startswith("deep scan"):

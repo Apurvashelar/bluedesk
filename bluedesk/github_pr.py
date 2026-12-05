@@ -16,6 +16,9 @@ from bluedesk.logic import plan_commits
 API = "https://api.github.com"
 BRANCH = "bluedesk/pin"
 DEFAULT_REPO = "Apurvashelar/kyuto-prod"
+DEFAULT_EXPRESS_REPO = "Apurvashelar/express"
+EXPRESS_BRANCH = "bluedesk/pin-debug"
+EXPRESS_BASE = "master"
 
 
 class GitHubConfigError(RuntimeError):
@@ -26,12 +29,24 @@ class GitHubError(RuntimeError):
     pass
 
 
-def config() -> tuple[str, str, str]:
-    token = os.environ.get("GITHUB_TOKEN", "").strip()
-    raw = os.environ.get("GITHUB_REPO")
-    repo = (DEFAULT_REPO if raw is None else raw).strip().removesuffix(".git")
+def _normalize_repo(repo: str) -> str:
+    repo = repo.strip().removesuffix(".git")
     if repo.startswith("https://github.com/"):
         repo = repo.removeprefix("https://github.com/")
+    return repo
+
+
+def express_repo() -> str:
+    raw = os.environ.get("EXPRESS_REPO")
+    return _normalize_repo(DEFAULT_EXPRESS_REPO if raw is None else raw)
+
+
+def config(repo: str | None = None) -> tuple[str, str, str]:
+    token = os.environ.get("GITHUB_TOKEN", "").strip()
+    if repo is None:
+        raw = os.environ.get("GITHUB_REPO")
+        repo = DEFAULT_REPO if raw is None else raw
+    repo = _normalize_repo(repo)
     if not token or repo.count("/") != 1:
         raise GitHubConfigError(
             "Set GITHUB_TOKEN and GITHUB_REPO=OWNER/REPO. "
@@ -41,11 +56,19 @@ def config() -> tuple[str, str, str]:
     return token, owner, name
 
 
-def open_pin_pr(package_json: dict | None = None) -> str:
-    """Read package.json from GITHUB_REPO, pin it, and open the pull request."""
-    token, owner, name = config()
-    repo = _request("GET", f"/repos/{owner}/{name}", token)
-    base = repo["default_branch"]
+def open_pin_pr(
+    package_json: dict | None = None,
+    *,
+    repo: str | None = None,
+    base: str | None = None,
+    branch: str | None = None,
+) -> str:
+    """Read package.json from the target repo, pin it, and open the pull request."""
+    token, owner, name = config(repo)
+    branch = branch or BRANCH
+    if not base:
+        meta = _request("GET", f"/repos/{owner}/{name}", token)
+        base = meta["default_branch"]
     ref = _request("GET", f"/repos/{owner}/{name}/git/ref/heads/{base}", token)
     base_sha = ref["object"]["sha"]
     remote, file_sha = _read_package(token, owner, name, base)
@@ -55,9 +78,9 @@ def open_pin_pr(package_json: dict | None = None) -> str:
     commits = plan_commits(source)
     if not commits:
         raise GitHubError("Nothing to pin.")
-    _ensure_branch(token, owner, name, base_sha)
+    _ensure_branch(token, owner, name, base_sha, branch)
     for message, tree in commits:
-        file_sha = _put_package(token, owner, name, message, tree, file_sha)
+        file_sha = _put_package(token, owner, name, message, tree, file_sha, branch)
     body = (
         "Patch Agent opened this from Vuln Agent's pins. Review Agent re-checked before the second commit.\n\n"
         + "\n".join(f"- {message}" for message, _ in commits)
@@ -70,8 +93,8 @@ def open_pin_pr(package_json: dict | None = None) -> str:
             f"/repos/{owner}/{name}/pulls",
             token,
             {
-                "title": "Pin chalk 5.6.1 and debug 4.4.2",
-                "head": BRANCH,
+                "title": _pr_title(commits),
+                "head": branch,
                 "base": base,
                 "body": body,
             },
@@ -79,7 +102,7 @@ def open_pin_pr(package_json: dict | None = None) -> str:
     except GitHubError:
         pulls = _request(
             "GET",
-            f"/repos/{owner}/{name}/pulls?head={owner}:{BRANCH}&state=open",
+            f"/repos/{owner}/{name}/pulls?head={owner}:{branch}&state=open",
             token,
         )
         if not pulls:
@@ -94,13 +117,17 @@ def open_pin_pr(package_json: dict | None = None) -> str:
     return pull["html_url"]
 
 
-def _ensure_branch(token: str, owner: str, name: str, sha: str) -> None:
+def _pr_title(commits: list[tuple[str, dict]]) -> str:
+    return "; ".join(message.split(" (", 1)[0] for message, _tree in commits)
+
+
+def _ensure_branch(token: str, owner: str, name: str, sha: str, branch: str) -> None:
     try:
         _request(
             "POST",
             f"/repos/{owner}/{name}/git/refs",
             token,
-            {"ref": f"refs/heads/{BRANCH}", "sha": sha},
+            {"ref": f"refs/heads/{branch}", "sha": sha},
         )
     except GitHubError as exc:
         if "422" not in str(exc):
@@ -122,12 +149,14 @@ def _read_package(token: str, owner: str, name: str, ref: str) -> tuple[dict | N
     return json.loads(raw), payload["sha"]
 
 
-def _put_package(token: str, owner: str, name: str, message: str, tree: dict, file_sha: str | None) -> str:
+def _put_package(
+    token: str, owner: str, name: str, message: str, tree: dict, file_sha: str | None, branch: str
+) -> str:
     encoded = base64.b64encode((json.dumps(tree, indent=2) + "\n").encode()).decode()
     body: dict[str, str] = {
         "message": message,
         "content": encoded,
-        "branch": BRANCH,
+        "branch": branch,
     }
     if file_sha:
         body["sha"] = file_sha

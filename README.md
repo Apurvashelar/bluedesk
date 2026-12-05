@@ -32,7 +32,7 @@ Leave that process running. Open the Agentverse Inspector link it prints and con
 
 ## Demo scenarios
 
-`check express` loads `fixtures/express-compromised/package.json`, a thin Express 5.3.0 app that pins `debug@4.4.2` (`MAL-2025-46974`, `GHSA-4x49-vf9v-38px`). Vuln Agent flags it, Patch Agent pins to `4.4.1`, and Review Agent's re-check is clean. It is not a clone of Express, and nothing in that folder should be installed. `check fixture` is still the chalk@5.6.1 path.
+`check express` fetches `package.json` from the public Express fork over HTTPS and, on any error, uses `fixtures/express-compromised/package.json`. That tree pins `debug@4.4.2` (`MAL-2025-46974`, `GHSA-4x49-vf9v-38px`). Vuln Agent flags it, Review Agent re-checks, and Patch Agent pins `debug` to `4.4.1`. Do not `npm install` or run that fork. `check fixture` is still the chalk@5.6.1 path.
 
 `scan repo` asks Vuln Agent to read the local tasks.json fixture and flag the folder-open pattern. It does not clone or execute a remote repo. `check email` asks Phish Agent to score the local spoofed mail. The link is the Safe Browsing test URL, matched from a local IOC set, so the malicious verdict does not need a network call.
 
@@ -46,6 +46,7 @@ Patch Agent's default `GITHUB_REPO` is `Apurvashelar/kyuto-prod`. Set the variab
 | --- | --- | --- |
 | `GITHUB_TOKEN` | Patch Agent | The pin text still prints. No pull request is opened. |
 | `GITHUB_REPO` | Patch Agent | Defaults to `Apurvashelar/kyuto-prod`. Set `OWNER/REPO` to override. |
+| `EXPRESS_REPO` | Patch Agent | Defaults to `Apurvashelar/express`. `yes` after `check express` opens `bluedesk/pin-debug` against `master`. |
 | `GMAIL_ADDRESS` and `GMAIL_APP_PASSWORD` | Phish Agent inbox | `python3 -m bluedesk.phish` exits with that message. Chat link checks still work. |
 | `VIRUSTOTAL_API_KEY` | Phish Agent | The reply says VirusTotal Public API was not called. |
 | `URLSCAN_API_KEY` | Phish Agent | The reply says urlscan.io was not called. |

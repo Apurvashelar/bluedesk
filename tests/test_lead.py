@@ -1,20 +1,38 @@
 """Lead Agent's in-process path uses the locked names and does not invent a vendor verdict."""
 
+import base64
+import json
 import os
 import unittest
+from unittest import mock
 
 os.environ["BLUEDESK_OFFLINE"] = "1"
 os.environ.pop("GITHUB_TOKEN", None)
 os.environ.pop("GITHUB_REPO", None)
+os.environ.pop("EXPRESS_REPO", None)
 
-from bluedesk.lead import NAME, GREETING, Session, handle_text  # noqa: E402
+from bluedesk.lead import NAME, GREETING, Session, handle_text, load_express_package  # noqa: E402
 from bluedesk.review import Review  # noqa: E402
 from bluedesk.phish import Phish  # noqa: E402
 from bluedesk.patch import Patch  # noqa: E402
 from bluedesk.payment import build_request  # noqa: E402
 from bluedesk.offsec import OffSec  # noqa: E402
 from bluedesk.vuln import Vuln  # noqa: E402
-from bluedesk.github_pr import GitHubConfigError, config  # noqa: E402
+from bluedesk.github_pr import GitHubConfigError, config, express_repo  # noqa: E402
+
+
+class _JsonBody:
+    def __init__(self, payload: dict):
+        self._raw = json.dumps(payload).encode()
+
+    def read(self) -> bytes:
+        return self._raw
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_args):
+        return False
 
 
 class LeadPathTest(unittest.TestCase):
@@ -28,7 +46,8 @@ class LeadPathTest(unittest.TestCase):
 
     def test_express_chat_flags_debug_and_leaves_chalk_alone(self):
         session = Session()
-        text, done = handle_text(session, "check express")
+        with mock.patch("bluedesk.lead.urllib.request.urlopen", side_effect=OSError("offline")):
+            text, done = handle_text(session, "check express")
         self.assertIn("debug@4.4.2", text)
         self.assertIn("4.4.1", text)
         self.assertNotIn("chalk", text.lower())
@@ -80,6 +99,115 @@ class LeadPathTest(unittest.TestCase):
         self.assertIn("owner-owned", text)
         self.assertIn("No connection was opened", text)
         self.assertTrue(done)
+
+    def test_express_fetch_uses_the_response_and_falls_back(self):
+        remote = {"name": "express", "dependencies": {"debug": "4.4.2", "express": "5.3.0"}}
+        with mock.patch("bluedesk.lead.urllib.request.urlopen", return_value=_JsonBody(remote)):
+            loaded = load_express_package()
+        self.assertEqual(loaded["dependencies"]["debug"], "4.4.2")
+        self.assertEqual(loaded["name"], "express")
+        with mock.patch("bluedesk.lead.urllib.request.urlopen", side_effect=TimeoutError("slow")):
+            loaded = load_express_package()
+        self.assertEqual(loaded["name"], "express-demo-fork")
+        self.assertEqual(loaded["dependencies"]["debug"], "4.4.2")
+
+    def test_express_repo_defaults_to_the_public_fork(self):
+        os.environ.pop("EXPRESS_REPO", None)
+        self.assertEqual(express_repo(), "Apurvashelar/express")
+        os.environ["EXPRESS_REPO"] = "https://github.com/Apurvashelar/express.git"
+        try:
+            self.assertEqual(express_repo(), "Apurvashelar/express")
+        finally:
+            os.environ.pop("EXPRESS_REPO", None)
+
+    def test_express_yes_opens_the_debug_pin_against_master(self):
+        os.environ["GITHUB_TOKEN"] = "test-token"
+        os.environ.pop("EXPRESS_REPO", None)
+        package = {"name": "express", "dependencies": {"debug": "4.4.2", "express": "5.3.0"}}
+        calls: list[tuple[str, str, dict | None]] = []
+
+        def urlopen(request, timeout=20):
+            body = json.loads(request.data.decode()) if request.data else None
+            calls.append((request.method, request.full_url, body))
+            path = request.full_url.split("api.github.com", 1)[-1]
+            if request.method == "GET" and path.endswith("/git/ref/heads/master"):
+                return _JsonBody({"object": {"sha": "abc123"}})
+            if request.method == "GET" and "/contents/package.json" in path:
+                encoded = base64.b64encode(json.dumps(package).encode()).decode()
+                return _JsonBody({"content": encoded, "sha": "filesha"})
+            if request.method == "POST" and path.endswith("/git/refs"):
+                return _JsonBody({"ref": body["ref"]})
+            if request.method == "PUT" and path.endswith("/contents/package.json"):
+                return _JsonBody({"content": {"sha": "newsha"}})
+            if request.method == "POST" and path.endswith("/pulls"):
+                return _JsonBody({"html_url": "https://github.com/Apurvashelar/express/pull/7", "number": 7})
+            raise AssertionError(f"unexpected {request.method} {path}")
+
+        session = Session()
+        session.package = package
+        session.stage = "await_yes"
+        session.pin_target = "express"
+        try:
+            with mock.patch("bluedesk.github_pr.urllib.request.urlopen", side_effect=urlopen):
+                text, done = handle_text(session, "yes")
+        finally:
+            os.environ.pop("GITHUB_TOKEN", None)
+        self.assertTrue(done)
+        self.assertIn("Review Agent: No known-malicious versions remain.", text)
+        self.assertIn("https://github.com/Apurvashelar/express/pull/7", text)
+        self.assertTrue(all("/repos/Apurvashelar/express/" in url for _method, url, _body in calls))
+        ref = next(body for method, url, body in calls if method == "POST" and url.endswith("/git/refs"))
+        self.assertEqual(ref["ref"], "refs/heads/bluedesk/pin-debug")
+        put = next(body for method, url, body in calls if method == "PUT")
+        pinned = json.loads(base64.b64decode(put["content"]))
+        self.assertEqual(pinned["dependencies"]["debug"], "4.4.1")
+        self.assertEqual(pinned["dependencies"]["express"], "5.3.0")
+        self.assertEqual(put["branch"], "bluedesk/pin-debug")
+        pull = next(body for method, url, body in calls if method == "POST" and url.endswith("/pulls"))
+        self.assertEqual(pull["base"], "master")
+        self.assertEqual(pull["head"], "bluedesk/pin-debug")
+        self.assertEqual(pull["title"], "Pin debug 4.4.2 to 4.4.1")
+
+    def test_fixture_yes_still_targets_kyuto_prod(self):
+        os.environ["GITHUB_TOKEN"] = "test-token"
+        os.environ.pop("GITHUB_REPO", None)
+        package = {"name": "demo-shop", "dependencies": {"chalk": "5.6.1", "debug": "4.4.2"}}
+        calls: list[tuple[str, str, dict | None]] = []
+
+        def urlopen(request, timeout=20):
+            body = json.loads(request.data.decode()) if request.data else None
+            calls.append((request.method, request.full_url, body))
+            path = request.full_url.split("api.github.com", 1)[-1]
+            if request.method == "GET" and path == "/repos/Apurvashelar/kyuto-prod":
+                return _JsonBody({"default_branch": "main"})
+            if request.method == "GET" and path.endswith("/git/ref/heads/main"):
+                return _JsonBody({"object": {"sha": "base"}})
+            if request.method == "GET" and "/contents/package.json" in path:
+                encoded = base64.b64encode(json.dumps(package).encode()).decode()
+                return _JsonBody({"content": encoded, "sha": "filesha"})
+            if request.method == "POST" and path.endswith("/git/refs"):
+                return _JsonBody({"ref": body["ref"]})
+            if request.method == "PUT":
+                return _JsonBody({"content": {"sha": "next"}})
+            if request.method == "POST" and path.endswith("/pulls"):
+                return _JsonBody({"html_url": "https://github.com/Apurvashelar/kyuto-prod/pull/3", "number": 3})
+            raise AssertionError(f"unexpected {request.method} {path}")
+
+        session = Session()
+        with mock.patch("bluedesk.github_pr.urllib.request.urlopen", side_effect=urlopen):
+            try:
+                text, _done = handle_text(session, "check fixture")
+                text, done = handle_text(session, "yes")
+            finally:
+                os.environ.pop("GITHUB_TOKEN", None)
+        self.assertIn("debug@4.4.2", text)
+        self.assertTrue(done)
+        self.assertIn("https://github.com/Apurvashelar/kyuto-prod/pull/3", text)
+        self.assertTrue(all("/repos/Apurvashelar/kyuto-prod" in url for _method, url, _body in calls))
+        pull = next(body for method, url, body in calls if method == "POST" and url.endswith("/pulls"))
+        self.assertEqual(pull["base"], "main")
+        self.assertEqual(pull["head"], "bluedesk/pin")
+        self.assertEqual(pull["title"], "Pin chalk 5.6.1 to 5.6.0; Pin debug 4.4.2 to 4.4.1")
 
     def test_deep_scan_price_is_not_a_verdict(self):
         request = build_request("fetch1example", "session")

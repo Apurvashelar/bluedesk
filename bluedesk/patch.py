@@ -10,9 +10,16 @@ NAME = "Patch Agent"
 class Patch:
     name = NAME
 
-    def open_pr(self, package_json: dict) -> str:
+    def open_pr(
+        self,
+        package_json: dict,
+        *,
+        repo: str | None = None,
+        base: str | None = None,
+        branch: str | None = None,
+    ) -> str:
         try:
-            url = open_pin_pr(package_json)
+            url = open_pin_pr(package_json, repo=repo, base=base, branch=branch)
         except GitHubConfigError as exc:
             return f"{self.name}: {exc}"
         return f"{self.name}: {url}"
