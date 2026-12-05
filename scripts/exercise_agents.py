@@ -27,6 +27,7 @@ ADDRESSES = {
     "phish": "agent1qdqdh9w9v8ge3rhdccectwxs5kxezfharr26khsswack4na4qkp9jnvrh62",
     "intel": "agent1qgksfppv3hc3rtynre2x2g59fvs5u425kysrs8x9jntrs9hqg3he5macrsf",
     "patch": "agent1qdxmfpnyl7chlz8l4k7z8ya4tuhelrpfukndux80y5m2qfg7uw7kgqr6wm4",
+    "showcase": "agent1qwfnuv3u452nn8eq7wklp4jn9zlt2e06s9nlj890rr0xwvdc907dqj82yd3",
     "review": "agent1qfuksyk3gys8epzt43z2mt2aruvkmkxaya77qxyz4eqj72mdqqadgl93sj6",
 }
 
@@ -96,6 +97,16 @@ SCENARIOS: dict[str, list[str]] = {
         "Plan the dependency fix for sindresorhus/is-plain-obj",
         "What does a remediation PR from you include?",
     ],
+    # The ASI:One showcase conversations, in order, sent to Lead.
+    "showcase": [
+        "I am the only engineer at a 6-person fintech. What does your security team cover, and what does it cost?",
+        "I received this repo from someone on LinkedIn, they are willing to pay me to fix the issues. Can I clone and review: https://github.com/paalgyula/react-fe-exam",
+        "My teammate already opened that repo in VS Code yesterday. The task fetched https://www.jsonkeeper.com/b/QJZCG. Enrich that indicator and tell me what to do.",
+        "Investigate the 'password expires today' email our finance team reported as suspicious",
+        "An employee clicked the link in that email: http://testsafebrowsing.appspot.com/s/phishing.html. Enrich it and tell me how bad it is.",
+        "Our CEO supposedly emailed our office manager asking for gift cards for clients. Triage that email before she replies.",
+        "Run a full security audit of Apurvashelar/kyuto-prod. I am authorized to test this target",
+    ],
     "review": [
         "Security-review pull request #1 on Apurvashelar/kyuto-prod before we merge it",
         "Is https://github.com/Apurvashelar/kyuto-prod/pull/1 safe to merge?",
@@ -119,9 +130,10 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--only", default="", help="Comma-separated agent keys (default: all).")
     parser.add_argument("--gap", type=float, default=15.0, help="Seconds between messages to one agent.")
+    parser.add_argument("--full", action="store_true", help="Print whole replies.")
     parser.add_argument("--reply-timeout", type=float, default=150.0)
     args = parser.parse_args()
-    keys = [k for k in (args.only.split(",") if args.only else SCENARIOS) if k in SCENARIOS]
+    keys = [k for k in (args.only.split(",") if args.only else [k for k in SCENARIOS if k != "showcase"]) if k in SCENARIOS]
 
     seed = os.environ.get("BUYER_SEED", "").strip()
     if not seed:
@@ -143,7 +155,7 @@ def main() -> None:
             await ctx.send(address, _chat(message))
             try:
                 reply = await asyncio.wait_for(replies[address].get(), timeout=args.reply_timeout)
-                log(f"{key} {index} <- {reply.strip().splitlines()[0][:140]}")
+                log(f"{key} {index} <- " + (reply.strip() if args.full else reply.strip().splitlines()[0][:140]))
             except asyncio.TimeoutError:
                 log(f"{key} {index} <- (no reply in {args.reply_timeout:.0f}s)")
             await asyncio.sleep(args.gap if "audit" not in message.lower() else 90)

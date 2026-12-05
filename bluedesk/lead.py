@@ -149,7 +149,9 @@ def create_text_chat(text: str, end_session: bool = False) -> ChatMessage:
 
 
 def handle_text(session: Session, text: str) -> tuple[str, bool]:
-    raw = (text or "").strip()
+    from bluedesk.specialists import strip_mentions
+
+    raw = strip_mentions(text).strip()
     lowered = raw.lower()
     prefix = ""
     if not inprocess():

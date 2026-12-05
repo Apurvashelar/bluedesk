@@ -39,6 +39,14 @@ _PHISH_SAMPLES = (
 )
 
 
+_MENTION = re.compile(r"^\s*(?:@[\w.-]+[\s,:]*)+")
+
+
+def strip_mentions(text: str) -> str:
+    """ASI:One may forward '@bluedesk-lead ...' with the mention still on the front."""
+    return _MENTION.sub("", text or "", count=1)
+
+
 def extract_iocs(text: str, limit: int = 3) -> list[str]:
     """Indicators named in a sentence: URLs, IPs, hashes, domains, npm/PyPI versions. Order kept, deduped."""
     from bluedesk.skills.intel_sources import classify_ioc
@@ -284,7 +292,7 @@ def _bind(proto: Protocol, spec: Specialist) -> None:
         await ctx.send(sender, ChatAcknowledgement(timestamp=datetime.now(timezone.utc), acknowledged_msg_id=msg.msg_id))
         text = " ".join(item.text for item in msg.content if getattr(item, "type", None) == "text")
         try:
-            reply = await asyncio.wait_for(asyncio.to_thread(spec.answer, text), timeout=60)
+            reply = await asyncio.wait_for(asyncio.to_thread(spec.answer, strip_mentions(text)), timeout=60)
         except Exception as exc:  # the chat must always get an answer
             ctx.logger.error(f"{spec.name} failed: {type(exc).__name__}")
             reply = f"{spec.name}: something failed while handling that. Send 'help' for examples."

@@ -223,3 +223,11 @@ def test_specialist_prompts_parse():
     assert S.phish_sample("Our CEO emailed a gift card request")
     for spec in S.SPECIALISTS:
         assert 1 <= len(spec.prompts) <= 5 and len(spec.description) <= 300
+
+
+def test_leading_mentions_are_stripped():
+    from bluedesk.specialists import strip_mentions
+
+    assert strip_mentions("@bluedesk-lead pricing") == "pricing"
+    assert strip_mentions("@bluedesk-lead, @bluedesk-vuln: scan repo a/b") == "scan repo a/b"
+    assert strip_mentions("email me at a@b.com") == "email me at a@b.com"
