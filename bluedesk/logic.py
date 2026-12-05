@@ -55,9 +55,10 @@ _OWNER_REPO = "apurvashelar/kyuto-prod"
 _SCAN_PORTS = (80, 443)
 _DISCLAIMER = (
     "Authorized testing only. The owner-owned repo Apurvashelar/kyuto-prod is "
-    "acknowledged with no socket. Connectivity checks are scanme.nmap.org, "
-    "kyuto-prod.onrender.com (https://kyuto-prod.onrender.com), and "
-    "kyuto.apurvashelar.me. BLUEDESK_JUICE_SHOP, if set, is ZAP baseline or "
+    "acknowledged with no socket. The free scan covers scanme.nmap.org "
+    "(TCP plus TLS and a header GET of / only), kyuto-prod.onrender.com "
+    "(https://kyuto-prod.onrender.com), and kyuto.apurvashelar.me with a passive, "
+    "ZAP baseline-style check. BLUEDESK_JUICE_SHOP, if set, is ZAP baseline or "
     "nuclei info/low, and only if that program is installed. No exploit payloads."
 )
 _AFTERCARE = (
@@ -143,6 +144,7 @@ class ScanReport:
     evidence: tuple[str, ...]
     findings: tuple[Finding, ...] = ()
     summary: str = ""
+    text: str = ""
 
 
 def classify_packages(package_json: dict) -> list[Pin]:
@@ -403,11 +405,14 @@ def scan_target(
         if host == "scanme.nmap.org"
         else "This owner-owned host is a connectivity check, not an exploit scan."
     )
+    tcp = [connect(host, port) for port in _SCAN_PORTS]
+    if probe is None and any(line.endswith(" connected") for line in tcp):
+        return _web_baseline_report(host, tcp)
     evidence = [
         f"Allowlisted connectivity check of {host} on ports {list(_SCAN_PORTS)}.",
         f"nuclei and ZAP were not run. {scope}",
     ]
-    evidence.extend(connect(host, port) for port in _SCAN_PORTS)
+    evidence.extend(tcp)
     finding = Finding(
         type="connectivity",
         severity="info",
@@ -421,6 +426,42 @@ def scan_target(
         tuple(evidence),
         (finding,),
         summary="Connectivity check only.",
+    )
+
+
+def _web_baseline_report(host: str, tcp: list[str]) -> ScanReport:
+    """Passive ZAP baseline-style assessment after TCP 80/443 answered. Never raises."""
+    from bluedesk.skills.web_baseline import assess, format_baseline
+
+    try:
+        result = assess(host)
+        text = format_baseline(result)
+    except Exception as exc:  # assess never raises; this is belt and braces
+        message = f"Passive baseline stopped ({exc.__class__.__name__})."
+        return ScanReport(host, "error", _DISCLAIMER, (message, *tcp), summary=message)
+    evidence = [
+        f"Allowlisted connectivity check of {host} on ports {list(_SCAN_PORTS)}.",
+        "Passive baseline only: safe HEAD/GET requests, not an exploit scan.",
+        *tcp,
+    ]
+    findings = tuple(
+        Finding(
+            type=item.id,
+            severity=item.severity,
+            description=f"{item.title}. {item.evidence} ({item.owasp}, {item.cwe}; {item.source})",
+            suggested_fix=item.remediation,
+        )
+        for item in result.findings
+    )
+    status = "refused" if result.refused else "completed"
+    return ScanReport(
+        host,
+        status,
+        _DISCLAIMER,
+        tuple(evidence),
+        findings,
+        summary=f"Passive web baseline, grade {result.grade}.",
+        text=text,
     )
 
 
@@ -548,7 +589,40 @@ def artex_findings_report(task_id: str) -> tuple[str, str]:
         "critical: {critical}, high: {high}, medium: {medium}, low: {low}".format(**counts),
     ]
     lines.extend(f"- {title}" for title in titles)
+    if not titles and not any(counts.values()):
+        if artex_terminal(status):
+            lines.append(f"No findings reported; task {status}. This is not proof the target is clean.")
+        else:
+            lines.append(f"No findings yet; task still {status}; ask `scan status` later.")
     return status, "\n".join(lines)
+
+
+def artex_status_line(task_id: str) -> str:
+    """Live ARTEX status and severity counts for one task. Never raises."""
+    try:
+        if not _TASK_ID_RE.fullmatch(task_id or ""):
+            return "OffSec Agent: ARTEX task id is not valid."
+        quoted = urllib.parse.quote(task_id, safe="")
+        task = _artex_request("GET", f"/api/tasks/{quoted}")
+        if not isinstance(task, dict):
+            task = {}
+        status = str(task.get("status") or "unknown")
+        raw_counts = task.get("findings") if isinstance(task.get("findings"), dict) else {}
+        counts = {name: _count(raw_counts.get(name)) for name in ("critical", "high", "medium", "low")}
+        total = sum(counts.values())
+        line = (
+            f"OffSec Agent: ARTEX task {task_id} status {status}. "
+            "{total} findings (critical: {critical}, high: {high}, medium: {medium}, low: {low})."
+        ).format(total=total, **counts)
+        if total == 0 and not artex_terminal(status):
+            line += f" No findings yet; task still {status}; ask `scan status` later."
+        elif total:
+            line += f" Say: scan findings {task_id}"
+        return line
+    except ArtexError as exc:
+        return f"OffSec Agent: ARTEX task {task_id} status unavailable. {exc}"
+    except Exception as exc:
+        return f"OffSec Agent: ARTEX task {task_id} status unavailable ({exc.__class__.__name__})."
 
 
 def _artex_scan_report(host: str) -> ScanReport:
@@ -706,14 +780,23 @@ def artex_export_titles(task_id: str) -> list[str]:
     return _titles_from(payload)
 
 
+_TITLE_KEYS = ("title", "name", "summary", "rule")
+
+
 def _titles_from(payload: object) -> list[str]:
+    """Top 5 finding labels. ARTEX items carry title, name, summary, or rule (in that order)."""
     titles: list[str] = []
     for item in _finding_items(payload):
         if not isinstance(item, dict):
             continue
-        title = item.get("title")
-        if title:
-            titles.append(str(title))
+        title = next((item.get(key) for key in _TITLE_KEYS if item.get(key)), None)
+        if not title:
+            continue
+        label = " ".join(str(title).split())[:160]
+        severity = str(item.get("severity") or "").strip().lower()
+        if severity:
+            label += f" ({severity})"
+        titles.append(label)
         if len(titles) == 5:
             break
     return titles

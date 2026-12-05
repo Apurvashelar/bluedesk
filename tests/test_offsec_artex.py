@@ -11,11 +11,13 @@ from bluedesk.lead import Session, handle_text, maybe_request_deep_scan
 from bluedesk.logic import (
     artex_findings_report,
     artex_start,
+    artex_status_line,
     reset_artex_auth,
     reset_scan_limits,
     scan_target,
 )
 from bluedesk.offsec_worker import (
+    _poll_findings,
     DeepScanRequest,
     DeepScanResult,
     build_agent,
@@ -240,7 +242,8 @@ class ArtexTest(unittest.TestCase):
             status, text = artex_findings_report("task-9")
         self.assertEqual(status, "completed")
         self.assertIn("- only", text)
-        self.assertNotIn("untitled", text)
+        # Live ARTEX findings use "name"; it is accepted after "title".
+        self.assertIn("- untitled", text)
 
         def items(request, timeout=30):
             if "/api/tasks/" in request.full_url:
@@ -291,6 +294,80 @@ class ArtexTest(unittest.TestCase):
             report = scan_target("scanme.nmap.org", CONSENT)
         self.assertEqual(report.status, "error")
         self.assertIn("HTTP 503", report.summary)
+
+
+class ArtexSummaryTest(unittest.TestCase):
+    def setUp(self):
+        self._saved = {key: os.environ.get(key) for key in _ENV_KEYS}
+        for key in _ENV_KEYS:
+            os.environ.pop(key, None)
+        os.environ["ARTEX_URL"] = "http://artex.test"
+        os.environ["ARTEX_TOKEN"] = "secret-token"
+        reset_artex_auth()
+
+    def tearDown(self):
+        for key, value in self._saved.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+        reset_artex_auth()
+
+    def test_titles_accept_name_summary_rule_with_severity(self):
+        items = [
+            {"name": "Open redirect", "severity": "Medium"},
+            {"summary": "Missing HSTS", "severity": "low"},
+            {"rule": "cors-wildcard"},
+            {"title": "Wins over name", "name": "ignored", "severity": "high"},
+            {"severity": "high"},
+        ]
+
+        def urlopen(request, timeout=30):
+            if request.full_url.endswith("/api/tasks/task-9"):
+                return _Body({"status": "running", "findings": {"high": 1, "medium": 1, "low": 1}})
+            return _Body({"findings": items})
+
+        with mock.patch("bluedesk.logic.urllib.request.urlopen", side_effect=urlopen):
+            status, text = artex_findings_report("task-9")
+        self.assertEqual(status, "running")
+        self.assertIn("- Open redirect (medium)", text)
+        self.assertIn("- Missing HSTS (low)", text)
+        self.assertIn("- cors-wildcard", text)
+        self.assertIn("- Wins over name (high)", text)
+        self.assertNotIn("ignored", text)
+        self.assertNotIn("No findings yet", text)
+
+    def test_zero_findings_while_running_is_not_called_clean(self):
+        def urlopen(request, timeout=30):
+            if request.full_url.endswith("/api/tasks/task-9"):
+                return _Body({"status": "running", "findings": {}})
+            return _Body({"findings": []})
+
+        with mock.patch("bluedesk.logic.urllib.request.urlopen", side_effect=urlopen):
+            _status, text = artex_findings_report("task-9")
+        self.assertIn("No findings yet; task still running; ask `scan status` later.", text)
+
+    def test_status_line_is_live_and_never_raises(self):
+        def urlopen(request, timeout=30):
+            self.assertTrue(request.full_url.endswith("/api/tasks/task-9"))
+            return _Body({"status": "running", "findings": {"critical": 0, "high": 2, "medium": 1, "low": 0}})
+
+        with mock.patch("bluedesk.logic.urllib.request.urlopen", side_effect=urlopen):
+            line = artex_status_line("task-9")
+        self.assertIn("status running", line)
+        self.assertIn("3 findings", line)
+        self.assertIn("high: 2", line)
+
+        def empty(request, timeout=30):
+            return _Body({"status": "planning"})
+
+        with mock.patch("bluedesk.logic.urllib.request.urlopen", side_effect=empty):
+            self.assertIn("No findings yet; task still planning", artex_status_line("task-9"))
+        with mock.patch("bluedesk.logic.urllib.request.urlopen", side_effect=urllib.error.URLError("down")):
+            self.assertIn("unavailable", artex_status_line("task-9"))
+        with mock.patch("bluedesk.logic.urllib.request.urlopen", side_effect=RuntimeError("odd")):
+            self.assertIn("unavailable", artex_status_line("task-9"))
+        self.assertIn("not valid", artex_status_line("bad id/../x"))
 
 
 class DeepScanTest(unittest.IsolatedAsyncioTestCase):
@@ -515,6 +592,26 @@ class DeepScanTest(unittest.IsolatedAsyncioTestCase):
             await on_commit(ctx, "agent1buyer", _commit())
         self.assertFalse(any(isinstance(msg, DeepScanRequest) for _dest, msg in ctx.sent))
         self.assertTrue(any(isinstance(msg, CancelPayment) for _dest, msg in ctx.sent))
+
+
+    async def test_report_window_end_with_zero_findings_says_so(self):
+        os.environ["ARTEX_URL"] = "http://artex.test"
+        os.environ["ARTEX_TOKEN"] = "secret-token"
+        os.environ["DEEP_SCAN_REPORT_MINUTES"] = "0"
+        self.addCleanup(os.environ.pop, "DEEP_SCAN_REPORT_MINUTES", None)
+        ctx = _Ctx()
+
+        def urlopen(request, timeout=30):
+            if request.full_url.endswith("/api/tasks/task-9"):
+                return _Body({"status": "running", "findings": {"critical": 0, "high": 0, "medium": 0, "low": 0}})
+            return _Body({"findings": []})
+
+        message = DeepScanRequest(target="kyuto.apurvashelar.me", requester="agent1buyer", session="s", consent=True)
+        with mock.patch("bluedesk.logic.urllib.request.urlopen", side_effect=urlopen):
+            await _poll_findings(ctx, "agent1lead", message, "task-9")
+        text = ctx.sent[0][1].text
+        self.assertIn("status running", text)
+        self.assertIn("No findings yet; task still running; ask `scan status` later.", text)
 
 
 if __name__ == "__main__":

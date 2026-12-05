@@ -55,7 +55,7 @@ flowchart LR
 
 ## Authorized testing only
 
-OffSec Agent refuses unless the message contains `I am authorized to test this target`. The free `scan` allowlist is scanme.nmap.org, which permits scanning, plus kyuto-prod.onrender.com and kyuto.apurvashelar.me. `scanme.nmap.org` is on the free `scan` allowlist only. Deep scan covers only the two kyuto hosts. The free `scan` opens ports 80 and 443 only, sends no exploit payloads, and allows at most 3 checks per minute. The paid ARTEX assessment is the newest part of BlueDesk.
+OffSec Agent refuses unless the message contains `I am authorized to test this target`. The free `scan` allowlist is scanme.nmap.org, kyuto-prod.onrender.com, and kyuto.apurvashelar.me. Deep scan (paid ARTEX) does **not** accept scanme.nmap.org; it covers only kyuto-prod.onrender.com and kyuto.apurvashelar.me. The free `scan` is a passive, OWASP ZAP baseline-style check (TCP 80/443, TLS certificate and protocol, security headers, cookie flags, and a short list of safe exposure probes) with a Mozilla Observatory-style grade. It uses only HEAD/GET, at most 20 requests at about 5 per second inside 15 seconds, sends no exploit payloads, does no fuzzing or login attempts, and allows at most 3 scans per minute. On scanme.nmap.org it stops at TCP, TLS, and a header GET of `/`.
 
 ## Quickstart
 
