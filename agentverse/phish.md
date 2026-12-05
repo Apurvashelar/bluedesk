@@ -21,7 +21,7 @@ In ASI:One, type in the message box, not the To: search. The phishing verdict ma
 
 **Call vendors only when keyed.** If `VIRUSTOTAL_API_KEY` or `URLSCAN_API_KEY` is set, Phish Agent may call the VirusTotal public API or search existing urlscan.io results. BlueDesk does not submit user URLs to urlscan.io. Each reply names the source as called or not called.
 
-The paid deep scan is not a Phish Agent product. A coming Lead path will take payment and dispatch an OffSec worker next to ARTEX. See the Lead and OffSec READMEs. That path is not available yet.
+The paid deep scan is not a Phish Agent product. Lead Agent takes `deep scan <host>` plus the consent phrase, requests 0.1 FET on Dorado testnet, verifies the payment, and dispatches the job to the OffSec worker. See the Lead and OffSec READMEs.
 
 ## How to use
 

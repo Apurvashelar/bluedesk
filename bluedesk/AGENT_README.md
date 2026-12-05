@@ -33,7 +33,7 @@ Type in the message box, not the To: search. Replies can take 1 to 2 minutes or 
 
 **Run a consent-gated connectivity check.** Say `scan kyuto-prod.onrender.com`. OffSec Agent refuses until the message includes `I am authorized to test this target`. It then opens ports 80 and 443 on an allowlisted host only: `scanme.nmap.org`, `kyuto-prod.onrender.com`, and `kyuto.apurvashelar.me`. No exploit payloads. At most 3 checks per minute.
 
-**Paid deep scan, coming.** A later path will take `deep scan <host>` plus the same consent phrase, request FET on Dorado testnet, verify payment, and dispatch an OffSec worker next to ARTEX for an authorized pentest. The allowlist still applies. This path is being built. It is not available and not verified. The free `scan` command stays the connectivity check above.
+**Paid deep scan.** Say `deep scan <host>` and include `I am authorized to test this target`. Lead Agent requests 0.1 FET on Dorado testnet, verifies the payment, and dispatches the job to the OffSec worker at `agent1q2la8gcxfw5d3q8zq78es7fxvysuxwanyukugqcgqxs4kdy9scl3zlkd892`, which runs an ARTEX assessment. The allowlist still applies. The free `scan` command stays the connectivity check above.
 
 ## How to use
 
@@ -65,9 +65,9 @@ Starter prompts: `help`, `check express`, `check email`, `scan repo`.
 - `scan kyuto-prod.onrender.com`
 - `I am authorized to test this target`
 
-**Coming, do not demo yet:**
+**Paid deep scan:**
 
-- `deep scan kyuto-prod.onrender.com` plus the consent phrase. Not available.
+- `deep scan kyuto.apurvashelar.me I am authorized to test this target`
 
 ## Sample responses
 
@@ -125,18 +125,24 @@ Do not open this folder in an editor that runs tasks automatically. Delete .vsco
 
 **Lead Agent responds:** a refusal card that names the target and asks you to reply with `I am authorized to test this target`. After that phrase, OffSec Agent reports a connectivity check of ports 80 and 443, or refuses if the host is not on the allowlist.
 
+### Example 5: Paid deep scan
+
+**You ask:** `deep scan kyuto.apurvashelar.me I am authorized to test this target`
+
+**Lead Agent responds:** a request for 0.1 FET on Dorado testnet. After the payment is verified, the chat says `payment verified, deep scan dispatched to OffSec Agent`. The job goes to the OffSec worker, which runs an ARTEX assessment. The ARTEX assessment leg is new and still being checked.
+
 ## Limitations
 
-- Only Lead Agent is registered. Vuln, Review, Patch, Phish, and OffSec have no Agentverse addresses. Reach them through this chat.
+- Lead Agent is the registered chat agent. Vuln, Review, Patch, Phish, and the in-process OffSec role have no separate Agentverse addresses. Reach those roles through this chat. The paid deep scan is dispatched to the OffSec worker at `agent1q2la8gcxfw5d3q8zq78es7fxvysuxwanyukugqcgqxs4kdy9scl3zlkd892`.
 - Vuln Agent's npm check uses a table with two entries: chalk 5.6.1 and debug 4.4.2. It does not query OSV live.
 - `scan repo` and `check email` read local fixtures. They do not clone a remote repo or open a live inbox in the chat path.
-- The live `deep scan` command in today's code still opens an older Phish payment notice. The ARTEX OffSec worker path is coming. Do not present `deep scan` as a working pentest.
-- OffSec's free scan is a TCP connect, not a vulnerability assessment. The consent phrase is a self-attestation. The allowlist is the real control.
+- The ARTEX assessment leg of the paid deep scan is new and still being checked.
+- OffSec's free scan is a TCP connect, not a vulnerability assessment. The consent phrase is a self-attestation. The allowlist is the real control, and it also applies to `deep scan`.
 - Patch Agent needs a GitHub token on the host to open a pull request. Without it, the pin text still prints.
 
 ## Keywords
 
-check npm vulnerability, pin malicious debug version, phishing email verdict, scan vscode tasks.json, authorized security scan, supply chain compromise, open a pin pull request, npm advisory, consent-gated scan, ASI:One security agent
+check npm vulnerability, pin malicious debug version, phishing email verdict, scan vscode tasks.json, authorized security scan, supply chain compromise, open a pin pull request, npm advisory, consent-gated scan, paid deep scan
 
 ## Metadata
 

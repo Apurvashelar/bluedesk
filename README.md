@@ -2,68 +2,62 @@
 
 ![tag:innovationlab](https://img.shields.io/badge/innovationlab-3D8BD3)
 ![tag:hackathon](https://img.shields.io/badge/hackathon-5F43F1)
-![tag:security](https://img.shields.io/badge/security-0A7A3E)
-![tag:pentest](https://img.shields.io/badge/pentest-B45309)
 
-A security team you talk to in one chat. It flags a compromised npm pin, re-checks it, opens the fix pull request, scores phishing, and can run a paid deep pentest.
+A security team you talk to in one chat. It flags a compromised npm pin, re-checks it, and opens the pull request that fixes it.
 
-Built at the SJSU Fetch-a-thon 2026. Track: Best Use of Fetch.ai.
+Built at the SJSU Fetch-a-thon 2026 for the Best Use of Fetch.ai track.
 
-- Agent address: `agent1qwfnuv3u452nn8eq7wklp4jn9zlt2e06s9nlj890rr0xwvdc907dqj82yd3`
-- Agentverse profile: https://agentverse.ai/agents/details/agent1qwfnuv3u452nn8eq7wklp4jn9zlt2e06s9nlj890rr0xwvdc907dqj82yd3/profile
-- Hosted endpoint: https://bluedesk-lead.onrender.com/submit
-- [Try it in ASI:One](https://asi1.ai/shared-chat/76e78184-e4d2-4c3e-9d43-45f7c1a77ea5)
-- Demo video: coming soon
+- **Try it in ASI:One:** [shared chat](https://asi1.ai/shared-chat/76e78184-e4d2-4c3e-9d43-45f7c1a77ea5)
+- **Agentverse profile:** [BlueDesk Lead Agent](https://agentverse.ai/agents/details/agent1qwfnuv3u452nn8eq7wklp4jn9zlt2e06s9nlj890rr0xwvdc907dqj82yd3/profile)
+- **Agent address:** `agent1qwfnuv3u452nn8eq7wklp4jn9zlt2e06s9nlj890rr0xwvdc907dqj82yd3`
+- **Hosted endpoint:** `https://bluedesk-lead.onrender.com/submit`
+- **Demo video:** coming soon
 
-Judge tip: type in the message box, not the To: search. Replies can take 1–2 minutes or need a reload.
+> **Tip for judges:** type in the ASI:One message box, not the To: search. Replies can take 1 to 2 minutes or need a reload. The phishing verdict may appear in ASI:One's task details panel instead of the chat bubble.
 
 ## Agents
 
-| Agent | Role | Address |
-|---|---|---|
-| Lead Agent | Routes each request. Hosted on Render and listed on Agentverse. | `agent1qwfnuv3u452nn8eq7wklp4jn9zlt2e06s9nlj890rr0xwvdc907dqj82yd3` |
-| Vuln Agent | Flags known-malicious npm versions and malicious folder-open tasks. | In process |
-| Review Agent | Re-checks the pinned package.json before merge. | In process |
-| Patch Agent | Opens the pull request that pins the safe version. | In process |
-| Phish Agent | Verdict on a link or an email. | In process |
-| OffSec Agent | Allowlisted connectivity check after consent. Paid `deep scan` unlocks an ARTEX pentest after FET payment on Dorado. | Worker mailbox `agent1q2la8gcxfw5d3q8zq78es7fxvysuxwanyukugqcgqxs4kdy9scl3zlkd892` |
+BlueDesk has six roles behind one registered uAgents agent. The Lead Agent is the one you chat with. The specialists run in its process, and the paid deep scan goes to a separate OffSec worker agent.
+
+| Agent | What it does |
+|---|---|
+| Lead Agent | Takes your chat and routes each request. Hosted on Render, registered on Agentverse, reachable from ASI:One over the Agent Chat Protocol. |
+| Vuln Agent | Flags known-malicious npm versions and malicious folder-open tasks. |
+| Review Agent | Re-checks the pinned `package.json` before merge. |
+| Patch Agent | Opens the pull request that pins the safe version. |
+| Phish Agent | Gives a verdict on a link or an email. |
+| OffSec Agent | Runs a free connectivity check on allowlisted hosts after consent. A paid `deep scan` requests 0.1 FET on the Dorado testnet, checks the payment, and hands the job to the OffSec worker (`agent1q2la8gcxfw5d3q8zq78es7fxvysuxwanyukugqcgqxs4kdy9scl3zlkd892`) for an ARTEX assessment. |
 
 ## Demos
 
-1. **Sept 2025 npm compromise.** Say `check express`, then `yes`. Vuln flags debug@4.4.2; Review re-checks; Patch opens a PR pinning debug to 4.4.1.
-2. **Phishing email.** Say `check email`. Phish returns a malicious verdict for a spoofed verification email.
-3. **Fake job-test repo.** Say `scan repo`. Vuln flags a `.vscode/tasks.json` that runs on folder open. It reads the file and never runs it.
-4. **Paid deep scan.** Say `deep scan kyuto.apurvashelar.me I am authorized to test this target`, pay the FET request on Dorado testnet; OffSec starts an ARTEX assessment.
+1. **The September 2025 npm compromise.** A real Express 5.3.0 fork pins `debug@4.4.2` ([GHSA-4x49-vf9v-38px](https://github.com/advisories/GHSA-4x49-vf9v-38px), MAL-2025-46974). Say `check express`, then `yes`. Vuln Agent flags it, Review Agent re-checks it, and Patch Agent opens a pull request that pins `debug` to 4.4.1.
+2. **Phishing email.** Say `check email`. Phish Agent returns a verdict on a spoofed account-verification email.
+3. **Fake job-test repo.** Say `scan repo`. Vuln Agent flags a `.vscode/tasks.json` that runs when the folder opens and hides a base64 command-and-control URL. It reads the file and never runs it.
 
 ## Architecture
 
 ```mermaid
 flowchart LR
     U[User] --> A[ASI:One chat]
-    A -->|Agent Chat Protocol| AV[Agentverse proxy]
+    A -->|Agent Chat Protocol| AV[Agentverse]
     AV --> L[Lead Agent, hosted on Render]
     L --> V[Vuln Agent]
     L --> R[Review Agent]
     L --> P[Patch Agent]
     L --> H[Phish Agent]
-    L --> O[OffSec Agent, free TCP 80 and 443]
-    V --> OSV[Advisory table: OSV and GHSA ids]
-    P --> GH[GitHub pull request on the Express fork]
-    H --> IOC[Local IOC set, VirusTotal and urlscan.io when keyed]
+    L --> O[OffSec Agent: free check, ports 80 and 443]
+    P --> GH[Pull request on the Express fork]
     O --> T[Allowlisted hosts]
-    L -.->|coming: Payment Protocol, then OffSec worker| FET[Dorado testnet FET]
-    FET -.->|coming, not verified| X[ARTEX autonomous pentest]
+    L -->|Payment Protocol, 0.1 FET on Dorado| W[OffSec worker agent]
+    W --> X[ARTEX assessment]
 ```
-
-Vuln, Review, Patch, Phish and OffSec run in the Lead Agent process. The ARTEX deep-scan path is coming and [VERIFY].
 
 ## Authorized testing only
 
-OffSec Agent refuses unless the message contains `I am authorized to test this target`. The free `scan` command connects only to scanme.nmap.org, kyuto-prod.onrender.com and kyuto.apurvashelar.me, opens ports 80 and 443 only, sends no exploit payloads, and allows at most 3 checks per minute. A paid `deep scan` through ARTEX is being built and is not available yet. The allowlist still applies.
+OffSec Agent refuses unless the message contains `I am authorized to test this target`. Both `scan` and `deep scan` work only on allowlisted hosts: scanme.nmap.org, which permits scanning, and two hosts the team owns, kyuto-prod.onrender.com and kyuto.apurvashelar.me. The free `scan` opens ports 80 and 443 only, sends no exploit payloads, and allows at most 3 checks per minute. The paid ARTEX assessment is the newest part of BlueDesk.
 
 ## Quickstart
 
-The README already has the venv, install, test, and run steps. Leave those in place. A clean-clone setup passed at commit 86f68c5, and gauntlet later reported 29 tests passing at bfdaea9. [VERIFY that a clean clone of current main still follows the same steps]
 ## Run the pin check
 
 ```bash

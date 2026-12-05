@@ -282,6 +282,8 @@ def build_agent() -> Agent:
             port=port,
             endpoint=[endpoint],
             network="testnet",
+            handle="bluedesk-lead",
+            avatar_url="https://raw.githubusercontent.com/Apurvashelar/bluedesk/main/assets/avatars/lead.jpg",
             readme_path=str(ROOT / "bluedesk" / "AGENT_README.md"),
             description=GREETING,
         )
@@ -292,6 +294,8 @@ def build_agent() -> Agent:
         mailbox=True,
         publish_agent_details=True,
         network="testnet",
+        handle="bluedesk-lead",
+        avatar_url="https://raw.githubusercontent.com/Apurvashelar/bluedesk/main/assets/avatars/lead.jpg",
         readme_path=str(ROOT / "bluedesk" / "AGENT_README.md"),
         description=GREETING,
     )
@@ -311,18 +315,29 @@ def register_with_agentverse() -> bool:
     endpoint = agent_endpoint()
     if not api_key or not endpoint:
         return False
-    from uagents_core.utils.registration import RegistrationRequestCredentials, register_chat_agent
+    from uagents_core.protocol import ProtocolSpecification
+    from uagents_core.utils.registration import (
+        AgentverseConfig,
+        AgentverseRegistrationRequest,
+        RegistrationRequestCredentials,
+        register_agent,
+    )
 
-    return register_chat_agent(
-        AGENTVERSE_NAME,
-        endpoint,
+    # Same chat-protocol digest as register_chat_agent, plus handle so a restart keeps the profile.
+    request = AgentverseRegistrationRequest(
+        name=AGENTVERSE_NAME,
+        endpoint=endpoint,
+        protocols=[ProtocolSpecification.compute_digest(chat_protocol_spec.manifest())],
         active=True,
-        credentials=RegistrationRequestCredentials(agentverse_api_key=api_key, agent_seed_phrase=agent_seed()),
+        handle="bluedesk-lead",
+        avatar_url="https://raw.githubusercontent.com/Apurvashelar/bluedesk/main/assets/avatars/lead.jpg",
         description=AGENTVERSE_DESCRIPTION,
         readme=(ROOT / "bluedesk" / "AGENT_README.md").read_text(),
         starter_prompts=STARTER_PROMPTS,
         metadata={"categories": ["security"], "tags": ["security", "npm", "phishing", "supply-chain"], "is_public": "True"},
     )
+    credentials = RegistrationRequestCredentials(agentverse_api_key=api_key, agent_seed_phrase=agent_seed())
+    return register_agent(request, AgentverseConfig(), credentials)
 
 
 async def maybe_request_deep_scan(ctx: Context, sender: str, session: Session) -> None:

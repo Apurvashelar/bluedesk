@@ -334,7 +334,8 @@ class LeadPathTest(unittest.TestCase):
 
     def test_readme_demo_yes_follows_check_express_not_the_fixture(self):
         readme = (ROOT / "README.md").read_text()
-        demo = readme.split("In ASI:One:", 1)[1].split("## ", 1)[0]
+        talk = readme.split("## Talk to Lead Agent", 1)[1]
+        demo = talk.split("In ASI:One:", 1)[1].split("## ", 1)[0]
         email = demo.index("`check email`")
         repo = demo.index("`scan repo`")
         express = demo.index("`check express`")

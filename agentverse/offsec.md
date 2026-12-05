@@ -7,7 +7,7 @@
 
 OffSec Agent runs authorized checks only. The free `scan` command is a connectivity check: TCP ports 80 and 443, allowlisted hosts, at most 3 checks per minute, and only after the exact phrase `I am authorized to test this target`. It sends no exploit payloads.
 
-OffSec Agent is not registered on Agentverse today. The free scan runs inside BlueDesk Lead Agent. Reach it through Lead Agent at `agent1qwfnuv3u452nn8eq7wklp4jn9zlt2e06s9nlj890rr0xwvdc907dqj82yd3`.
+The free scan runs inside BlueDesk Lead Agent. Reach it through Lead Agent at `agent1qwfnuv3u452nn8eq7wklp4jn9zlt2e06s9nlj890rr0xwvdc907dqj82yd3`. The paid deep scan is dispatched to the OffSec worker, a mailbox agent at `agent1q2la8gcxfw5d3q8zq78es7fxvysuxwanyukugqcgqxs4kdy9scl3zlkd892`.
 
 Try Lead in ASI:One: https://asi1.ai/shared-chat/76e78184-e4d2-4c3e-9d43-45f7c1a77ea5
 
@@ -17,20 +17,20 @@ Try Lead in ASI:One: https://asi1.ai/shared-chat/76e78184-e4d2-4c3e-9d43-45f7c1a
 
 **Run the free connectivity check.** After consent, it connects to ports 80 and 443 on `scanme.nmap.org`, `kyuto-prod.onrender.com`, or `kyuto.apurvashelar.me`. The owner-owned repo name `Apurvashelar/kyuto-prod` is acknowledged with no socket. Rate limit: 3 checks per minute, with a 30-second gap.
 
-**Paid deep scan, coming.** A later path will take `deep scan <host>` plus the same consent phrase. Lead Agent will send a payment request in FET on Dorado testnet, verify the payment, and dispatch a new OffSec worker running next to ARTEX for a full ARTEX autonomous pentest. The allowlist still applies. This is being built. It is not available and not verified. Do not demo it as a working scan.
+**Paid deep scan.** Say `deep scan <host>` and include `I am authorized to test this target`. Lead Agent requests 0.1 FET on Dorado testnet, verifies the payment, and dispatches the job to the OffSec worker at `agent1q2la8gcxfw5d3q8zq78es7fxvysuxwanyukugqcgqxs4kdy9scl3zlkd892`, which runs an ARTEX assessment. The allowlist still applies. The ARTEX assessment leg is new and still being checked.
 
 ## How to use
 
-Input, through Lead Agent: `scan <host>`, then `I am authorized to test this target`. Both can be in one message.
+Input, through Lead Agent: `scan <host>`, then `I am authorized to test this target`, for the free connectivity check. Both can be in one message. For the paid path, send `deep scan <host>` plus the same consent phrase, then complete the 0.1 FET payment on Dorado testnet.
 
-Output: a refusal card, or a report that starts with `OffSec Agent:`, the status, a connectivity summary, and the authorized-testing disclaimer.
+Output: a refusal card, a connectivity report that starts with `OffSec Agent:`, or, after a verified payment, `payment verified, deep scan dispatched to OffSec Agent`.
 
 ## Example queries
 
 - `scan kyuto-prod.onrender.com`
 - `I am authorized to test this target`
 - `scan scanme.nmap.org` then the consent phrase
-- Coming, not available: `deep scan kyuto-prod.onrender.com` plus the consent phrase
+- `deep scan kyuto.apurvashelar.me I am authorized to test this target`
 
 ## Sample responses
 
@@ -52,16 +52,22 @@ Output: a refusal card, or a report that starts with `OffSec Agent:`, the status
 
 **OffSec Agent reports:** refused. The host is not on the allowlist. No connection was opened.
 
+### Example 4: Paid deep scan
+
+**You ask Lead:** `deep scan kyuto.apurvashelar.me I am authorized to test this target`
+
+**Lead Agent responds:** a request for 0.1 FET on Dorado testnet, then `payment verified, deep scan dispatched to OffSec Agent`. The OffSec worker runs an ARTEX assessment. That assessment leg is new and still being checked.
+
 ## Limitations
 
-- Not a registered agent. Reach it through BlueDesk Lead.
-- The consent phrase is a self-attestation. The allowlist is the real control.
-- The free scan is not a pentest. The ARTEX worker path is coming and unverified.
-- The live `deep scan` command in today's Lead code still opens an older Phish payment notice. Do not treat that notice as the ARTEX flow.
+- The free scan is not a separately registered agent. Reach it through BlueDesk Lead. The paid path is dispatched to the OffSec worker at `agent1q2la8gcxfw5d3q8zq78es7fxvysuxwanyukugqcgqxs4kdy9scl3zlkd892`.
+- The consent phrase is a self-attestation. The allowlist is the real control, and it also applies to `deep scan`.
+- The free scan is a TCP connect, not a pentest.
+- The ARTEX assessment leg of the paid deep scan is new and still being checked.
 
 ## Keywords
 
-authorized security scan, consent-gated scan, allowlisted host, connectivity check, I am authorized to test this target
+authorized security scan, consent-gated scan, allowlisted host, connectivity check, paid deep scan
 
 ## Metadata
 
