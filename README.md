@@ -57,6 +57,38 @@ Patch Agent's default `GITHUB_REPO` is `Apurvashelar/kyuto-prod`. Set the variab
 | `VIRUSTOTAL_API_KEY` | Phish Agent | The reply says VirusTotal Public API was not called. |
 | `URLSCAN_API_KEY` | Phish Agent | The reply says urlscan.io was not called. |
 | `BLUEDESK_JUICE_SHOP` | OffSec Agent | Optional extra host for a baseline. The built-in connectivity allowlist already includes scanme.nmap.org, kyuto-prod.onrender.com, and kyuto.apurvashelar.me. |
-| A funded Dorado wallet | Phish Agent deep scan | The payment card can be sent, but verification stays false at 0 FET. |
+| A funded Dorado wallet | OffSec deep scan | `deep scan <host>` requests `FIXED_FET_AMOUNT` (default 0.1) on Dorado stable-testnet. Verification stays false until the transfer is visible. |
+| `OFFSEC_WORKER_ADDRESS` | Lead Agent | Deep scan says the worker is offline and does not request payment. |
+| `ARTEX_URL` and `ARTEX_TOKEN` | OffSec, on a process that can reach ARTEX | Free `scan` stays the connectivity check. `scan findings <task-id>` needs these too. |
+
+## ARTEX
+
+`scan <host>` stays the connectivity check unless `ARTEX_URL` and `ARTEX_TOKEN` are both set. Then an allowlisted host with consent is handed to ARTEX instead, and the reply includes `say: scan findings <task-id>`. `ARTEX_LLM_PROFILE_ID` defaults to 1. `scan findings <task-id>` prints the task status, the critical/high/medium/low counts, and the top 5 titles.
+
+Lead on Render cannot reach the private ARTEX box. The paid `deep scan <host>` (same consent phrase, in one message or the next) checks the allowlist, requests FET, and dispatches a worker that runs next to ARTEX. That worker only makes outbound connections to Agentverse.
+
+Worker, on the ARTEX host:
+
+```bash
+export OFFSEC_SEED="choose-a-long-random-seed"
+export LEAD_AGENT_ADDRESS="agent1q..."
+export ARTEX_URL="http://127.0.0.1:8787"
+export ARTEX_USER="..."
+export ARTEX_PASSWORD="..."
+PYTHONPATH=. python3 -m bluedesk.offsec_worker
+```
+
+Set `ARTEX_TOKEN` instead of `ARTEX_USER` and `ARTEX_PASSWORD` when a bearer token already exists. Optional: `ARTEX_LLM_PROFILE_ID` (default 1), `ARTEX_MAX_WAIT` (default 1500), `OFFSEC_PORT` (default 8092). The process prints its agent address. Put that address in Lead's `OFFSEC_WORKER_ADDRESS`.
+
+Buyer, after funding the wallet from the faucet:
+
+```bash
+export BUYER_SEED="choose-a-long-random-seed"
+PYTHONPATH=. python3 scripts/pay_deep_scan.py --print-wallet
+export LEAD_ADDRESS="agent1q..."
+PYTHONPATH=. python3 scripts/pay_deep_scan.py
+```
+
+`LEAD_ADDRESS` is the Lead agent address, not the wallet. `BUYER_PORT` defaults to 8093. The client sends `deep scan kyuto.apurvashelar.me I am authorized to test this target`.
 
 What was adapted from the Fetch examples and the market notes is in [docs/SKILLS.md](docs/SKILLS.md). The earlier build plan is in [docs/PLAN_FINAL.md](docs/PLAN_FINAL.md).

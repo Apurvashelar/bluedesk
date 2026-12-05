@@ -1,4 +1,4 @@
-"""Seller flow for Phish Agent's paid deep scan. Dorado testnet, denom atestfet."""
+"""Seller flow for OffSec Agent's paid deep scan. Dorado testnet, denom atestfet."""
 
 from __future__ import annotations
 
@@ -15,8 +15,6 @@ from uagents_core.contrib.protocols.payment import (
     payment_protocol_spec,
 )
 
-from bluedesk.phish import Phish, format_verdict
-
 payment_proto = Protocol(spec=payment_protocol_spec, role="seller")
 _wallet = None
 AMOUNT = os.getenv("FIXED_FET_AMOUNT", "0.1")
@@ -27,32 +25,30 @@ def set_agent_wallet(wallet) -> None:
     _wallet = wallet
 
 
-def build_request(recipient: str, reference: str) -> RequestPayment:
+def build_request(recipient: str, reference: str, host: str = "") -> RequestPayment:
+    shown = host or "the allowlisted host"
     return RequestPayment(
         accepted_funds=[Funds(currency="FET", amount=str(AMOUNT), payment_method="fet_direct")],
         recipient=recipient,
         deadline_seconds=300,
         reference=reference,
-        description="Phish Agent deep scan. Dorado stable-testnet, denom atestfet.",
+        description=f"OffSec deep scan: full ARTEX autonomous pentest of {shown}",
         metadata={
             "fet_network": "stable-testnet",
             "mainnet": "false",
-            "service": "phish_deep_scan",
+            "service": "offsec_deep_scan",
             "provider_agent_wallet": recipient,
-            "content": (
-                "After payment, Phish Agent may call VirusTotal Public API and urlscan.io. "
-                "A missing key is not a clean verdict."
-            ),
+            "content": "After payment, OffSec Agent starts an ARTEX assessment of the allowlisted host.",
         },
     )
 
 
-async def request_payment(ctx: Context, user_address: str) -> None:
+async def request_payment(ctx: Context, user_address: str, host: str = "") -> None:
     recipient = str(_wallet.address()) if _wallet is not None else ""
     if not recipient:
         ctx.logger.error("Lead Agent wallet is missing; RequestPayment not sent")
         return
-    await ctx.send(user_address, build_request(recipient, str(ctx.session)))
+    await ctx.send(user_address, build_request(recipient, str(ctx.session), host))
 
 
 def verify_fet_payment(transaction_id: str, expected_amount_fet: str, sender: str, logger) -> bool:
@@ -101,15 +97,23 @@ async def on_commit(ctx: Context, sender: str, msg: CommitPayment):
         await ctx.send(sender, CancelPayment(transaction_id=msg.transaction_id, reason="Payment verification failed"))
         return
     await ctx.send(sender, CompletePayment(transaction_id=msg.transaction_id))
-    url = ctx.storage.get(f"deep:{sender}") or ""
-    if not url:
-        from bluedesk.lead import create_text_chat
-
-        await ctx.send(sender, create_text_chat("Phish Agent: payment verified, but no URL was stored."))
-        return
     from bluedesk.lead import create_text_chat
 
-    await ctx.send(sender, create_text_chat("Phish Agent:\n" + format_verdict(Phish().check(str(url))), end_session=True))
+    host = str(ctx.storage.get(f"deep:{sender}") or "")
+    if not host:
+        await ctx.send(sender, create_text_chat("OffSec Agent: payment verified, but no target was stored."))
+        return
+    worker = os.environ.get("OFFSEC_WORKER_ADDRESS", "").strip()
+    if not worker:
+        await ctx.send(sender, create_text_chat("OffSec Agent: deep scan worker offline"))
+        return
+    from bluedesk.offsec_worker import DeepScanRequest
+
+    await ctx.send(
+        worker,
+        DeepScanRequest(target=host, requester=sender, session=str(ctx.session), consent=True),
+    )
+    await ctx.send(sender, create_text_chat("payment verified, deep scan dispatched to OffSec Agent"))
 
 
 @payment_proto.on_message(RejectPayment)

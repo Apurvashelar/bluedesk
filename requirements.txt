@@ -1,1 +1,2 @@
 uagents>=0.26.1
+cosmpy>=0.9.0

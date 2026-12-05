@@ -22,7 +22,7 @@ from uagents_core.contrib.protocols.chat import (
 from bluedesk.review import Review
 from bluedesk.phish import Phish
 from bluedesk.github_pr import EXPRESS_BASE, EXPRESS_BRANCH, express_repo
-from bluedesk.logic import plan_commits
+from bluedesk.logic import ArtexError, allowlisted_host, artex_findings_report, plan_commits
 from bluedesk.patch import Patch
 from bluedesk.offsec import OffSec
 from bluedesk.vuln import Vuln
@@ -54,6 +54,8 @@ class Session:
     stage: str = "idle"
     pending_scan: str = ""
     pin_target: str = ""
+    pending_deep: str = ""
+    deep_action: str = ""
 
 
 _sessions: dict[str, Session] = {}
@@ -84,6 +86,15 @@ def _clear_pin(session: Session) -> None:
 
 def _scan_host(raw: str) -> str:
     rest = raw.split(maxsplit=1)[1].strip() if " " in raw else ""
+    index = rest.lower().find(_SCAN_CONSENT)
+    if index != -1:
+        rest = rest[:index]
+    return rest.strip(" \t,;:-")
+
+
+def _deep_host(raw: str) -> str:
+    parts = raw.split(maxsplit=2)
+    rest = parts[2].strip() if len(parts) >= 3 else ""
     index = rest.lower().find(_SCAN_CONSENT)
     if index != -1:
         rest = rest[:index]
@@ -126,15 +137,30 @@ def handle_text(session: Session, text: str) -> tuple[str, bool]:
             "Lead Agent: DEMO_INPROCESS=0, but Vuln Agent, Review Agent, Patch Agent, Phish Agent, and OffSec Agent "
             "are still functions in this process.\n"
         )
-    is_offsec = lowered.startswith("scan") and lowered not in {"scan repo"}
+    is_findings = lowered.startswith("scan findings")
+    is_offsec = lowered.startswith("scan") and lowered not in {"scan repo"} and not is_findings
+    is_deep = lowered.startswith("deep scan")
     is_consent = (
         bool(session.pending_scan)
         and _SCAN_CONSENT in lowered
         and not is_offsec
+        and not is_deep
+        and not is_findings
+        and not _other_command(lowered)
+    )
+    is_deep_consent = (
+        bool(session.pending_deep)
+        and _SCAN_CONSENT in lowered
+        and not is_deep
+        and not is_offsec
+        and not is_findings
         and not _other_command(lowered)
     )
     if not is_offsec and not is_consent:
         session.pending_scan = ""
+    if not is_deep and not is_deep_consent:
+        session.pending_deep = ""
+        session.deep_action = ""
     if lowered != "yes":
         _clear_pin(session)
     if lowered in {"hi", "hello", "start", "help"}:
@@ -186,8 +212,42 @@ def handle_text(session: Session, text: str) -> tuple[str, bool]:
         session.package = None
         trace = "\n".join(message for message, _tree in commits)
         return prefix + f"Lead Agent:\n{trace}\n{review_line}\n{pr_line}", True
-    if lowered.startswith("deep scan"):
-        return prefix + _phish.deep_scan_notice(), False
+    if is_findings:
+        parts = raw.split(maxsplit=2)
+        task_id = parts[2].strip() if len(parts) >= 3 else ""
+        try:
+            _status, findings = artex_findings_report(task_id)
+        except ArtexError as exc:
+            findings = f"OffSec Agent: {exc}"
+        return prefix + findings, True
+    if is_deep or is_deep_consent:
+        target = _deep_host(raw) if is_deep else session.pending_deep
+        if _SCAN_CONSENT not in lowered:
+            session.pending_deep = target
+            session.deep_action = ""
+            return (
+                prefix + _offsec.card(target) + "\nOffSec Agent: refused until consent is present.",
+                False,
+            )
+        host = allowlisted_host(target)
+        if not host:
+            session.pending_deep = ""
+            session.deep_action = ""
+            shown = target or "(none)"
+            return (
+                prefix + f"OffSec Agent: refused. {shown} is not on the allowlist. No connection was opened.",
+                True,
+            )
+        if not os.environ.get("OFFSEC_WORKER_ADDRESS", "").strip():
+            session.pending_deep = ""
+            session.deep_action = ""
+            return prefix + "OffSec Agent: deep scan worker offline", True
+        session.pending_deep = host
+        session.deep_action = "request_payment"
+        return (
+            prefix + f"OffSec Agent: allowlisted and consented. Payment requested for the deep scan of {host}.",
+            False,
+        )
     if is_offsec or is_consent:
         target = _scan_host(raw) if is_offsec else session.pending_scan
         if _SCAN_CONSENT not in lowered:
@@ -265,11 +325,27 @@ def register_with_agentverse() -> bool:
     )
 
 
+async def maybe_request_deep_scan(ctx: Context, sender: str, session: Session) -> None:
+    if session.deep_action != "request_payment":
+        return
+    host = session.pending_deep
+    session.deep_action = ""
+    session.pending_deep = ""
+    if not host:
+        return
+    from bluedesk.payment import request_payment
+
+    ctx.storage.set(f"deep:{sender}", host)
+    await request_payment(ctx, sender, host)
+
+
 def register(agent: Agent) -> None:
+    from bluedesk.offsec_worker import offsec_proto
     from bluedesk.payment import payment_proto
 
     agent.include(chat_proto, publish_manifest=True)
     agent.include(payment_proto, publish_manifest=True)
+    agent.include(offsec_proto, publish_manifest=True)
 
 
 @chat_proto.on_message(ChatMessage)
@@ -279,13 +355,9 @@ async def on_chat(ctx: Context, sender: str, msg: ChatMessage):
         ChatAcknowledgement(timestamp=datetime.now(timezone.utc), acknowledged_msg_id=msg.msg_id),
     )
     text = " ".join(item.text for item in msg.content if getattr(item, "type", None) == "text")
-    if text.lower().startswith("deep scan"):
-        from bluedesk.payment import request_payment
-
-        url = text.split(maxsplit=2)[-1] if " " in text else ""
-        ctx.storage.set(f"deep:{sender}", url)
-        await request_payment(ctx, sender)
-    reply, end = handle_text(_sessions.setdefault(sender, Session()), text)
+    session = _sessions.setdefault(sender, Session())
+    reply, end = handle_text(session, text)
+    await maybe_request_deep_scan(ctx, sender, session)
     await ctx.send(sender, create_text_chat(reply, end_session=end))
 
 

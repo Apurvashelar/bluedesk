@@ -37,13 +37,6 @@ class Phish:
             + format_verdict(verdict.links)
         )
 
-    def deep_scan_notice(self) -> str:
-        return (
-            f"{self.name}: a deep scan is 0.1 FET on Dorado (stable-testnet, denom atestfet). "
-            "Lead Agent sends the payment card. VirusTotal Public API and urlscan.io run only after "
-            "that payment verifies, and only if those keys are set. This notice is not a vendor verdict."
-        )
-
     def poll_once(self) -> list[str]:
         user = os.environ.get("GMAIL_ADDRESS", "").strip()
         password = os.environ.get("GMAIL_APP_PASSWORD", "").strip()

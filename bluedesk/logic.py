@@ -359,10 +359,7 @@ def scan_target(
             summary="Owner-owned target acknowledged. No socket opened.",
         )
     juice = _host(os.environ.get("BLUEDESK_JUICE_SHOP", ""))
-    allowed = set(_ALLOWLIST)
-    if juice:
-        allowed.add(juice)
-    if host not in allowed:
+    if host not in allowlist_hosts():
         return ScanReport(
             host or target,
             "refused",
@@ -398,6 +395,8 @@ def scan_target(
             (finding,),
             summary="Juice Shop baseline finished or the scanner was not installed.",
         )
+    if artex_inline_enabled():
+        return _artex_scan_report(host)
     connect = probe or _connect
     scope = (
         "scanme.nmap.org permits port scans, not exploit testing."
@@ -427,6 +426,279 @@ def scan_target(
 
 def reset_scan_limits() -> None:
     _scan_times.clear()
+
+
+def allowlist_hosts() -> set[str]:
+    hosts = set(_ALLOWLIST)
+    juice = _host(os.environ.get("BLUEDESK_JUICE_SHOP", ""))
+    if juice:
+        hosts.add(juice)
+    return hosts
+
+
+def allowlisted_host(target: str) -> str:
+    host = _host(target)
+    if host in allowlist_hosts():
+        return host
+    return ""
+
+
+class ArtexError(Exception):
+    """A readable ARTEX failure. Callers turn this into an OffSec message."""
+
+
+_artex_token = ""
+_TASK_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
+_TERMINAL_STATUSES = frozenset(
+    {
+        "completed",
+        "complete",
+        "done",
+        "failed",
+        "error",
+        "cancelled",
+        "canceled",
+        "stopped",
+        "success",
+        "succeeded",
+        "finished",
+        "timeout",
+    }
+)
+
+
+def reset_artex_auth() -> None:
+    global _artex_token
+    _artex_token = ""
+
+
+def artex_base() -> str:
+    return os.environ.get("ARTEX_URL", "").strip().rstrip("/")
+
+
+def artex_inline_enabled() -> bool:
+    """Free scan calls ARTEX only when both the URL and a bearer token are set."""
+    return bool(artex_base() and os.environ.get("ARTEX_TOKEN", "").strip())
+
+
+def artex_terminal(status: str) -> bool:
+    return (status or "").lower() in _TERMINAL_STATUSES
+
+
+def artex_start(host: str) -> str:
+    """Create a task, add a subdomain scope, and resume planning. Returns the task id."""
+    if not host or any(char in host for char in " /\\"):
+        raise ArtexError("ARTEX target is not a host.")
+    created = _artex_request(
+        "POST",
+        "/api/tasks",
+        {
+            "name": f"bluedesk {host}",
+            "description": f"Owner-authorized BlueDesk assessment of https://{host}.",
+            "goal": _artex_goal(host),
+            "llm_profile_ids": [_llm_profile_id()],
+            "timeout_seconds": 1800,
+            "target_gate": True,
+            "seed_first_intent": True,
+        },
+    )
+    task_id = _task_id(created)
+    quoted = urllib.parse.quote(task_id, safe="")
+    _artex_request(
+        "POST",
+        f"/api/tasks/{quoted}/scope",
+        {"kind": "subdomain", "value": host, "reason": "owner-authorized"},
+    )
+    _artex_request(
+        "POST",
+        f"/api/tasks/{quoted}/control",
+        {"action": "resume_planning"},
+    )
+    return task_id
+
+
+def artex_findings_report(task_id: str) -> tuple[str, str]:
+    """Status, severity counts, and the top 5 titles. Raises ArtexError, never a raw HTTP error."""
+    if not _TASK_ID_RE.fullmatch(task_id or ""):
+        raise ArtexError("ARTEX task id is not valid.")
+    quoted = urllib.parse.quote(task_id, safe="")
+    task = _artex_request("GET", f"/api/tasks/{quoted}")
+    if not isinstance(task, dict):
+        task = {}
+    status = str(task.get("status") or "unknown")
+    raw_counts = task.get("findings") if isinstance(task.get("findings"), dict) else {}
+    counts = {name: _count(raw_counts.get(name)) for name in ("critical", "high", "medium", "low")}
+    listed = _artex_request("GET", "/api/exploration/findings", query={"task": task_id})
+    titles: list[str] = []
+    for item in _finding_items(listed):
+        if not isinstance(item, dict):
+            continue
+        title = item.get("title")
+        if title:
+            titles.append(str(title))
+        if len(titles) == 5:
+            break
+    lines = [
+        f"OffSec Agent: ARTEX task {task_id} status {status}.",
+        "critical: {critical}, high: {high}, medium: {medium}, low: {low}".format(**counts),
+    ]
+    lines.extend(f"- {title}" for title in titles)
+    return status, "\n".join(lines)
+
+
+def _artex_scan_report(host: str) -> ScanReport:
+    try:
+        task_id = artex_start(host)
+    except ArtexError as exc:
+        message = str(exc)
+        return ScanReport(host, "error", _DISCLAIMER, (message,), summary=message)
+    summary = f"assessment started. ARTEX task id {task_id}. say: scan findings {task_id}"
+    return ScanReport(
+        host,
+        "started",
+        _DISCLAIMER,
+        (f"ARTEX task id {task_id}.", f"say: scan findings {task_id}"),
+        summary=summary,
+    )
+
+
+def _artex_goal(host: str) -> str:
+    goal = (
+        f"Perform an owner-authorized assessment of https://{host}. "
+        "Stay inside the approved subdomain scope, record findings, and do not "
+        "contact any host outside that consented scope."
+    )
+    if len(goal) < 80 or f"https://{host}" not in goal:
+        goal += f" This assessment is limited to the consented allowlisted target https://{host}."
+    return goal
+
+
+def _llm_profile_id() -> int:
+    raw = os.environ.get("ARTEX_LLM_PROFILE_ID", "").strip()
+    if not raw:
+        return 1
+    try:
+        return int(raw)
+    except ValueError:
+        return 1
+
+
+def _has_login() -> bool:
+    return bool(os.environ.get("ARTEX_USER", "").strip() and os.environ.get("ARTEX_PASSWORD", "").strip())
+
+
+def _bearer() -> str:
+    global _artex_token
+    env = os.environ.get("ARTEX_TOKEN", "").strip()
+    if env:
+        return env
+    if _artex_token:
+        return _artex_token
+    if _has_login():
+        return _login()
+    raise ArtexError("ARTEX is not configured. Set ARTEX_TOKEN or ARTEX_USER and ARTEX_PASSWORD.")
+
+
+def _login() -> str:
+    global _artex_token
+    user = os.environ.get("ARTEX_USER", "").strip()
+    password = os.environ.get("ARTEX_PASSWORD", "").strip()
+    if not user or not password:
+        raise ArtexError("ARTEX login is not configured.")
+    status, payload = _raw_request(
+        "POST",
+        "/api/auth/login",
+        {"username": user, "password": password},
+        "",
+    )
+    if status < 200 or status >= 300 or not isinstance(payload, dict):
+        raise ArtexError(f"ARTEX login failed (HTTP {status}).")
+    token = str(payload.get("token") or payload.get("access_token") or "").strip()
+    if not token:
+        raise ArtexError("ARTEX login did not return a token.")
+    _artex_token = token
+    return token
+
+
+def _artex_request(method: str, path: str, body: dict | None = None, query: dict | None = None):
+    if not artex_base():
+        raise ArtexError("ARTEX_URL is not set.")
+    token = _bearer()
+    status, payload = _raw_request(method, path, body, token, query)
+    if status == 401 and _has_login():
+        token = _login()
+        status, payload = _raw_request(method, path, body, token, query)
+    if status < 200 or status >= 300:
+        raise ArtexError(f"ARTEX {method} {path} failed (HTTP {status}).")
+    return payload
+
+
+def _raw_request(method: str, path: str, body: dict | None, token: str, query: dict | None = None):
+    url = artex_base() + path
+    if query:
+        url += "?" + urllib.parse.urlencode(query)
+    data = None
+    headers = {"Accept": "application/json", "User-Agent": "bluedesk"}
+    if body is not None:
+        data = json.dumps(body).encode()
+        headers["Content-Type"] = "application/json"
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    request = urllib.request.Request(url, data=data, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            raw = response.read().decode()
+            if not raw.strip():
+                return response.status, {}
+            try:
+                return response.status, json.loads(raw)
+            except json.JSONDecodeError:
+                raise ArtexError("ARTEX returned invalid JSON.") from None
+    except urllib.error.HTTPError as exc:
+        parsed: object = {}
+        try:
+            raw = exc.read().decode()
+        except Exception:
+            raw = ""
+        if raw.strip():
+            try:
+                parsed = json.loads(raw)
+            except json.JSONDecodeError:
+                parsed = {}
+        return exc.code, parsed
+    except urllib.error.URLError:
+        raise ArtexError("ARTEX request failed (URLError).") from None
+    except TimeoutError:
+        raise ArtexError("ARTEX request failed (TimeoutError).") from None
+    except OSError as exc:
+        raise ArtexError(f"ARTEX request failed ({exc.__class__.__name__}).") from None
+
+
+def _task_id(payload: object) -> str:
+    if not isinstance(payload, dict) or payload.get("id") is None:
+        raise ArtexError("ARTEX did not return a task id.")
+    task_id = str(payload["id"]).strip()
+    if not task_id:
+        raise ArtexError("ARTEX did not return a task id.")
+    return task_id
+
+
+def _count(value: object) -> int:
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _finding_items(payload: object) -> list:
+    if isinstance(payload, list):
+        return payload
+    if isinstance(payload, dict):
+        for key in ("findings", "items"):
+            value = payload.get(key)
+            if isinstance(value, list):
+                return value
+    return []
 
 
 def _findings(package_json: dict) -> list[Pin]:
