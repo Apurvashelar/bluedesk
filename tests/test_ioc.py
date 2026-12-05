@@ -6,7 +6,7 @@ from pathlib import Path
 
 os.environ["BLUEDESK_OFFLINE"] = "1"
 
-from bluedesk.desk import Session, handle_text  # noqa: E402
+from bluedesk.lead import Session, handle_text  # noqa: E402
 from bluedesk.logic import check_email, scan_repo_source  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -49,11 +49,11 @@ class RepoIocTest(unittest.TestCase):
         self.assertIn("http://testsafebrowsing.appspot.com/s/phishing.html", verdict.urls)
         self.assertTrue(all(not source.called for source in verdict.links.sources))
         text, done = handle_text(Session(), "check email")
-        self.assertIn("Intel: malicious", text)
+        self.assertIn("Phish Agent: malicious", text)
         self.assertIn("VirusTotal Public API: not called", text)
         self.assertTrue(done)
         text, done = handle_text(Session(), "scan repo")
-        self.assertIn("Zerodon: CRITICAL", text)
+        self.assertIn("Vuln Agent: CRITICAL", text)
         self.assertIn("eslint-check", text)
         self.assertNotIn("I am authorized", text)
         self.assertTrue(done)

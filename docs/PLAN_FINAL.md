@@ -37,13 +37,13 @@ What "five agents" means tonight:
 | --- | --- | --- |
 | Lead | the ASI:One agent | Parse a GitHub URL or a link, ask for `yes`, send the final trace. |
 | Supply | worker, stage 2 | Call `classify_packages`. Malware pins backward. A plain GHSA with no `MAL-` id bumps to `fixed`. |
-| Threat intel | worker, stage 3 | Call `check_links`. No HTTP GET of the user's URL. |
+| Phish Agent | worker, stage 3 | Call `check_links`. No HTTP GET of the user's URL. |
 | Patch | worker, stage 2 | Apply the pin list it was sent. It does not choose versions. |
 | Review | worker, stage 4 | Call `rereview` on the pull-request branch file. A leftover MAL id is the only thing that forces Patch's second commit. |
 
 Round shape, unchanged from the review and still required: round 1 pins only `chalk@5.6.1` to `5.6.0`. Review re-queries and still sees `debug@4.4.2` (`GHSA-4x49-vf9v-38px`, `MAL-2025-46974`). Round 2 pins debug to `4.4.1`. Both `5.6.2` and `4.4.3` are clean and get named in the pull-request body as the later follow-up, not as the urgent pin. Live OSV numbers are in `PLAN_REVIEW.md` section 3. Re-query the four versions once before the 7:30 dry runs.
 
-Threat intel is not a second opinion on the npm verdict. Supply owns packages. Threat intel owns URLs. Review owns the second OSV query. If a coding agent makes all three call an LLM, stop it.
+Phish Agent is not a second opinion on the npm verdict. Supply owns packages. Phish Agent owns URLs. Review owns the second OSV query. If a coding agent makes all three call an LLM, stop it.
 
 ## B. Hosted vs local, and what the build session should use
 
@@ -53,7 +53,7 @@ Threat intel is not a second opinion on the npm verdict. Supply owns packages. T
 | --- | --- | --- |
 | Lead | Local process, `mailbox=True`, `publish_agent_details=True`, chat manifest published | ASI:One needs the chat protocol and a mailbox. You control the seed. Hosted agents ignore `Agent(name, seed, ...)` because the platform already assigned the address. |
 | Supply | Local, no mailbox | `requests` to OSV is allowed on hosted too. A hosted worker is a second deploy and a second address to wire. Keep it local until the in-process demo is green. |
-| Threat intel | Local, no mailbox | The email poller in section F is a long-running loop. Hosted agents reset globals per invocation. |
+| Phish Agent | Local, no mailbox | The email poller in section F is a long-running loop. Hosted agents reset globals per invocation. |
 | Patch | Local, no mailbox | It holds the GitHub token. Hosted secrets exist and are awkward, and a hosted file that prints the token is a public agent. Token stays in the environment of the machine you control. |
 | Review | Local, no mailbox | Same function as Supply's re-query. A hosted copy buys nothing. |
 
@@ -99,7 +99,7 @@ Then write Lead only, local, mailbox=True, chat protocol from uagents_core.contr
 
 Round 1 of the pull request pins only chalk to 5.6.0. Review (or rereview() if in-process) must still find debug@4.4.2 and that finding is what causes the second commit, to 4.4.1. Allowlist one GitHub repo from the environment. Fine-grained token stays in the environment.
 
-Do not create a fifth network protocol before the in-process pull request has succeeded twice with the reset script. Threat intel and Review are wrappers around check_links and rereview. Add them only after Supply and Patch work, or after the clock hits the cut line in PLAN_FINAL section E, in which case leave them as function calls.
+Do not create a fifth network protocol before the in-process pull request has succeeded twice with the reset script. Phish Agent and Review are wrappers around check_links and rereview. Add them only after Supply and Patch work, or after the clock hits the cut line in PLAN_FINAL section E, in which case leave them as function calls.
 
 Do not use Agentverse hosted agents, Agentverse MCP, npx fetch-skills, or av-mcp.mdc. Do not put the GitHub token in source. Do not build a website scanner, Juice Shop, or ARTEX. Do not gate the pull request on FET. The ASI:One wallet has 0.00 FET and is not linked.
 
@@ -155,7 +155,7 @@ Assume the build session starts at 12:30 AM PT. Drop from the bottom when a row 
 | 1:15–2:00 | Lead mailbox, chat protocol, ASI:One replies `pong` with `EndSessionContent`. | Stop. Do not keep editing the repo. | A fresh ASI:One chat shows `pong`. Address written in the agent README. |
 | 2:00–3:30 | `DEMO_INPROCESS=1`. Lead reads the allowlisted repo, opens the two-commit pull request, comments both ids, final chat message has the trace. | Idle unless reset is broken. | Two resets, two successful chats. |
 | 3:30–4:30 | Split Supply and Patch. 20 minutes of Bureau, then either keep it or return to in-process. | Idle. | A chat still produces the pull request. If not, in-process stays. |
-| 4:30–5:15 | Threat intel wrapper around `check_links`, plus the two fixtures. | Idle. | Both scripted link lines pass. |
+| 4:30–5:15 | Phish Agent wrapper around `check_links`, plus the two fixtures. | Idle. | Both scripted link lines pass. |
 | 5:15–6:00 | Review wrapper around `rereview`, only if Supply and Patch are actually messaging. | Idle. | The second commit happens because Review said debug was still present. Otherwise `rereview()` stays in-process. The demo still counts. |
 | 6:00–6:45 | Dry run of the full script once. Fix only blockers. | Idle. | One green run. |
 | 6:45–7:30 | Email inbox, section F, only if link check is green and the owner has handed over an app password or a live AgentMail inbox. | Idle. | One email in, one verdict email out. If the credential is missing, skip. |
@@ -191,7 +191,7 @@ Priority if you have to throw the schedule away: Lead replies, the two OSV verdi
 
 ## F. Report-phishing inbox
 
-This is a real product line and a stretch for tonight. It is not the uAgents mailbox. Employees forward a suspicious message to something like `report@...`. Threat intel reads the mail, runs `check_links` on the extracted URLs and the sender domain, and replies by email with safe, suspicious, or malicious plus the evidence lines. The same function serves ASI:One. An email verdict does not need an ASI:One session, and tonight it should not try to open one. If you want the judge to see it in chat, paste the reply during the video. Do not build a bridge.
+This is a real product line and a stretch for tonight. It is not the uAgents mailbox. Employees forward a suspicious message to something like `report@...`. Phish Agent reads the mail, runs `check_links` on the extracted URLs and the sender domain, and replies by email with safe, suspicious, or malicious plus the evidence lines. The same function serves ASI:One. An email verdict does not need an ASI:One session, and tonight it should not try to open one. If you want the judge to see it in chat, paste the reply during the video. Do not build a bridge.
 
 Who it undercuts is in section G. The implementation choice is separate from the pitch.
 
@@ -203,7 +203,7 @@ Who it undercuts is in section G. The implementation choice is separate from the
 | Mailgun or SendGrid inbound parse | Not tonight. | Mailgun's free plan includes one inbound route and 100 emails/day ([pricing](https://www.mailgun.com/pricing/)), and it still needs a verified domain and MX. Account and DNS delays miss 8:00. |
 | Gmail API with a Google Cloud OAuth client | Not tonight. | It is the right long-term client. The consent screen and an unverified app are how this slips past 8:00. |
 
-Hook, when the credential exists: a loop inside the Threat intel process calls `check_links`. Lead's chat handler calls the same function. No second verdict table. The email body is plain text: verdict, two evidence lines, and "this is not a mail gateway; it checked the URLs in what you forwarded." Ignore attachments. Cap one reply per message. Do not fetch the URLs.
+Hook, when the credential exists: a loop inside the Phish Agent process calls `check_links`. Lead's chat handler calls the same function. No second verdict table. The email body is plain text: verdict, two evidence lines, and "this is not a mail gateway; it checked the URLs in what you forwarded." Ignore attachments. Cap one reply per message. Do not fetch the URLs.
 
 Cut line: 6:45 AM, and only after the ASI:One link lines are green. Effort after that is 1 to 1.5 hours. If it slips, the pitch slide still uses it. The live demo does not.
 
@@ -229,8 +229,8 @@ Rank is `0.3 * hireability + 0.7 * demoable tonight`, each scored 1 to 5. Hireab
 | 2 | The same buyer, the morning a package is compromised | A bump bot will ship the bad version. GitGuardian recorded Dependabot and Renovate merging malicious axios within the hour. [Writeup](https://blog.gitguardian.com/renovate-dependabot-the-new-malware-delivery-system/) | Pull-request body is the playbook: pin, do not bump, rotate secrets from another machine, rebuild bundles, advisory ids | Patch writes the body Review requires | Same pull request, no extra build | 5 | 5 | 5.0 |
 | 3 | Startup collecting SOC 2 evidence for one library incident | The evidence today is a screenshot of a Dependabot alert they may not have | The pull-request comment is the evidence: package, bad version, id, pin, timestamp | Review's comment | Add the paragraph to the comment. No new agent | 4 | 4 | 4.0 |
 | 4 | Maintainer who wants `main` to reject a known-malicious pin | `osv-scanner` in CI already does the check. [Repo](https://github.com/google/osv-scanner) | A workflow that fails on `MAL-` for these two versions | None. It is the same OSV call | Video, unless the env bot has spare time after handoff. Do not block the agents | 3 | 3 | 3.0 |
-| 5 | 20-person company whose "security team" is the founder | Material Security Essentials is $4 per user per month, billed annually, and the page lists an automated agent for user-reported phishing. [Pricing](https://material.security/pricing). Defender for Office 365 Plan 1 is $2 per user per month annually. [Guideflow, citing Microsoft](https://www.guideflow.com/blog/intelligent-email-protection-software). Proofpoint Essentials Business is about $2.75 per active user per month on an Oct 2021 US MSRP sheet, [PDF](https://www.proofpoint.com/sites/default/files/data-sheets/pfpt-uk-ds-essentials-pricelist-msrp-us.pdf). Abnormal is quote-only. [G2](https://www.g2.com/compare/abnormal-ai-vs-proofpoint-essentials-for-small-business) | One `report@` address. Forward a message, get a verdict. Not a gateway, not per seat | Threat intel | Stretch after 6:45, else slide | 5 | 2 | 2.9 |
-| 6 | Team that pastes links into Slack or Teams | Defender already scans Teams links for Microsoft 365 customers | Same `check_links` behind a webhook | Threat intel | Slide. A Slack app is a new OAuth app | 3 | 2 | 2.3 |
+| 5 | 20-person company whose "security team" is the founder | Material Security Essentials is $4 per user per month, billed annually, and the page lists an automated agent for user-reported phishing. [Pricing](https://material.security/pricing). Defender for Office 365 Plan 1 is $2 per user per month annually. [Guideflow, citing Microsoft](https://www.guideflow.com/blog/intelligent-email-protection-software). Proofpoint Essentials Business is about $2.75 per active user per month on an Oct 2021 US MSRP sheet, [PDF](https://www.proofpoint.com/sites/default/files/data-sheets/pfpt-uk-ds-essentials-pricelist-msrp-us.pdf). Abnormal is quote-only. [G2](https://www.g2.com/compare/abnormal-ai-vs-proofpoint-essentials-for-small-business) | One `report@` address. Forward a message, get a verdict. Not a gateway, not per seat | Phish Agent | Stretch after 6:45, else slide | 5 | 2 | 2.9 |
+| 6 | Team that pastes links into Slack or Teams | Defender already scans Teams links for Microsoft 365 customers | Same `check_links` behind a webhook | Phish Agent | Slide. A Slack app is a new OAuth app | 3 | 2 | 2.3 |
 | 7 | MSP with many client repos | Their RMM stack, per client | One Lead, a token per tenant | Lead plus a tenant table | Slide. Multi-tenant tokens are how you leak a credential | 4 | 1 | 1.9 |
 | 8 | Maintainer of several repos during a campaign like axios | Opening the pins by hand | Fan-out of the same pull request | Patch | Slide. Tonight is one repo | 4 | 1 | 1.9 |
 | 9 | Company that wants a monthly "are we pinned to malware" digest | Dependabot malware alerts, opt-in, npm, Mar 17 2026. [Changelog](https://blog.github.com/changelog/2026-03-17-dependabot-now-detects-malware-in-npm-dependencies/) | A cron and an email | Supply | Roadmap | 4 | 1 | 1.9 |

@@ -1,4 +1,4 @@
-"""Intel: link check and the report-phishing inbox. Vendor names only when called."""
+"""Phish Agent: link check and the report-phishing inbox. Vendor names only when called."""
 
 from __future__ import annotations
 
@@ -10,14 +10,14 @@ from email.message import EmailMessage
 
 from bluedesk.logic import EmailVerdict, UrlVerdict, check_email, check_links
 
-NAME = "Intel"
+NAME = "Phish Agent"
 
 
 class MissingMailbox(RuntimeError):
     pass
 
 
-class Intel:
+class Phish:
     name = NAME
 
     def check(self, text: str) -> UrlVerdict:
@@ -40,7 +40,7 @@ class Intel:
     def deep_scan_notice(self) -> str:
         return (
             f"{self.name}: a deep scan is 0.1 FET on Dorado (stable-testnet, denom atestfet). "
-            "Desk sends the payment card. VirusTotal Public API and urlscan.io run only after "
+            "Lead Agent sends the payment card. VirusTotal Public API and urlscan.io run only after "
             "that payment verifies, and only if those keys are set. This notice is not a vendor verdict."
         )
 
@@ -97,7 +97,7 @@ def _smtp_reply(user: str, password: str, to_addr: str, body: str) -> None:
     mail = EmailMessage()
     mail["From"] = user
     mail["To"] = to_addr
-    mail["Subject"] = "Intel link check"
+    mail["Subject"] = "Phish Agent link check"
     mail.set_content(body)
     with smtplib.SMTP("smtp.gmail.com", 587, timeout=20) as smtp:
         smtp.starttls()
@@ -106,13 +106,13 @@ def _smtp_reply(user: str, password: str, to_addr: str, body: str) -> None:
 
 
 def main() -> None:
-    intel = Intel()
+    phish = Phish()
     try:
-        replies = intel.poll_once()
+        replies = phish.poll_once()
     except MissingMailbox as exc:
         print(exc)
         return
-    print(f"Intel sent {len(replies)} repl" + ("y" if len(replies) == 1 else "ies"))
+    print(f"Phish Agent sent {len(replies)} repl" + ("y" if len(replies) == 1 else "ies"))
 
 
 if __name__ == "__main__":

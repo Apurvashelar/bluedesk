@@ -113,7 +113,7 @@ Collapse the cast:
 | --- | --- |
 | Lead | The only ASI:One agent. Chat protocol plus payment protocol. |
 | Vulnerability | Supply, a second process. OSV query, classification, re-query of the PR branch. |
-| Threat intel | A function inside Supply. The "Threat intel said MAL-2025-46969" line is still said out loud in the final chat message. |
+| Phish Agent | A function inside Supply. The "Phish Agent said MAL-2025-46969" line is still said out loud in the final chat message. |
 | Patch | A third process. Applies the version list Supply sent. Opens and updates the pull request. Comments with the ids Supply returned. |
 | Review | The second call to Supply. A fourth process adds a mailbox and no new decision. |
 
@@ -245,7 +245,7 @@ Hours are build hours for an agent writing the code, including a short smoke tes
 | If the spike worked, a `pay` utterance that only returns a receipt | keep | 0.5 | Bonus points. Off the PR path. |
 | Three dry runs from fresh chats, reset between them | keep | 0.75 | Acceptance check 7. |
 | Profile, shared chat URL, two-minute video, README with the script | keep | 0.5 | Sibling events required these. Confirm against the Sphere. |
-| Threat intel as its own process | cut | saves ~1.5 | Same function, another mailbox. |
+| Phish Agent as its own process | cut | saves ~1.5 | Same function, another mailbox. |
 | Review as its own process | cut | saves ~1.0 | Second call to Supply. |
 | Flow C, new urlscan behind payment | cut | saves ~2 | Slow, keyed, and the wrong side of the active-scan non-goal. |
 | Telegram, Discord, Slack, Agentverse tool connectors | cut | saves ~0.5 | The PR link is the notification. |

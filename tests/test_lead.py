@@ -1,4 +1,4 @@
-"""Desk's in-process path uses the locked names and does not invent a vendor verdict."""
+"""Lead Agent's in-process path uses the locked names and does not invent a vendor verdict."""
 
 import os
 import unittest
@@ -7,24 +7,24 @@ os.environ["BLUEDESK_OFFLINE"] = "1"
 os.environ.pop("GITHUB_TOKEN", None)
 os.environ.pop("GITHUB_REPO", None)
 
-from bluedesk.desk import NAME, GREETING, Session, handle_text  # noqa: E402
-from bluedesk.gate import Gate  # noqa: E402
-from bluedesk.intel import Intel  # noqa: E402
-from bluedesk.patchman import PatchMan  # noqa: E402
+from bluedesk.lead import NAME, GREETING, Session, handle_text  # noqa: E402
+from bluedesk.review import Review  # noqa: E402
+from bluedesk.phish import Phish  # noqa: E402
+from bluedesk.patch import Patch  # noqa: E402
 from bluedesk.payment import build_request  # noqa: E402
-from bluedesk.breakman import Breakman  # noqa: E402
-from bluedesk.zerodon import Zerodon  # noqa: E402
+from bluedesk.offsec import OffSec  # noqa: E402
+from bluedesk.vuln import Vuln  # noqa: E402
 from bluedesk.github_pr import GitHubConfigError, config  # noqa: E402
 
 
-class DeskPathTest(unittest.TestCase):
+class LeadPathTest(unittest.TestCase):
     def test_locked_names(self):
         self.assertEqual(
-            [NAME, Zerodon.name, PatchMan.name, Gate.name, Intel.name, Breakman.name],
-            ["Desk", "Zerodon", "PatchMan", "Gate", "Intel", "Breakman"],
+            [NAME, Vuln.name, Patch.name, Review.name, Phish.name, OffSec.name],
+            ["Lead Agent", "Vuln Agent", "Patch Agent", "Review Agent", "Phish Agent", "OffSec Agent"],
         )
-        self.assertIn("Zerodon", GREETING)
-        self.assertIn("Breakman", GREETING)
+        self.assertIn("Vuln Agent", GREETING)
+        self.assertIn("OffSec Agent", GREETING)
 
     def test_express_chat_flags_debug_and_leaves_chalk_alone(self):
         session = Session()
@@ -34,43 +34,43 @@ class DeskPathTest(unittest.TestCase):
         self.assertNotIn("chalk", text.lower())
         self.assertFalse(done)
         text, done = handle_text(session, "yes")
-        self.assertIn("Gate: No known-malicious versions remain.", text)
-        self.assertIn("PatchMan", text)
+        self.assertIn("Review Agent: No known-malicious versions remain.", text)
+        self.assertIn("Patch Agent", text)
         self.assertTrue(done)
 
     def test_pin_chat_stops_before_github_without_a_token(self):
         session = Session()
         text, done = handle_text(session, "check fixture")
-        self.assertIn("Zerodon", text)
+        self.assertIn("Vuln Agent", text)
         self.assertIn("5.6.0", text)
         self.assertFalse(done)
         text, done = handle_text(session, "yes")
-        self.assertIn("Gate", text)
+        self.assertIn("Review Agent", text)
         self.assertIn("debug@4.4.2", text)
-        self.assertIn("PatchMan", text)
+        self.assertIn("Patch Agent", text)
         self.assertIn("GITHUB_TOKEN", text)
         self.assertTrue(done)
         with self.assertRaises(GitHubConfigError):
             config()
 
-    def test_intel_does_not_pretend_virustotal_ran(self):
+    def test_phish_does_not_pretend_virustotal_ran(self):
         text, done = handle_text(Session(), "check https://testsafebrowsing.appspot.com/s/phishing.html")
-        self.assertIn("Intel", text)
+        self.assertIn("Phish Agent", text)
         self.assertIn("VirusTotal Public API: not called", text)
         self.assertIn("urlscan.io: not called", text)
         self.assertTrue(done)
 
-    def test_breakman_refuses_a_host_outside_the_allowlist(self):
+    def test_offsec_refuses_a_host_outside_the_allowlist(self):
         session = Session()
         text, done = handle_text(session, "scan example.com")
-        self.assertIn("Breakman", text)
+        self.assertIn("OffSec Agent", text)
         self.assertFalse(done)
         text, done = handle_text(session, "I am authorized to test this target")
         self.assertIn("refused", text)
         self.assertIn("No connection was opened", text)
         self.assertTrue(done)
 
-    def test_breakman_acks_owner_owned_kyuto_prod_without_a_connection(self):
+    def test_offsec_acks_owner_owned_kyuto_prod_without_a_connection(self):
         session = Session()
         text, done = handle_text(session, "scan kyuto-prod")
         self.assertIn("Apurvashelar/kyuto-prod", text)

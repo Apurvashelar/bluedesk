@@ -1,4 +1,4 @@
-"""Seller flow for Intel's paid deep scan. Dorado testnet, denom atestfet."""
+"""Seller flow for Phish Agent's paid deep scan. Dorado testnet, denom atestfet."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from uagents_core.contrib.protocols.payment import (
     payment_protocol_spec,
 )
 
-from bluedesk.intel import Intel, format_verdict
+from bluedesk.phish import Phish, format_verdict
 
 payment_proto = Protocol(spec=payment_protocol_spec, role="seller")
 _wallet = None
@@ -33,14 +33,14 @@ def build_request(recipient: str, reference: str) -> RequestPayment:
         recipient=recipient,
         deadline_seconds=300,
         reference=reference,
-        description="Intel deep scan. Dorado stable-testnet, denom atestfet.",
+        description="Phish Agent deep scan. Dorado stable-testnet, denom atestfet.",
         metadata={
             "fet_network": "stable-testnet",
             "mainnet": "false",
-            "service": "intel_deep_scan",
+            "service": "phish_deep_scan",
             "provider_agent_wallet": recipient,
             "content": (
-                "After payment, Intel may call VirusTotal Public API and urlscan.io. "
+                "After payment, Phish Agent may call VirusTotal Public API and urlscan.io. "
                 "A missing key is not a clean verdict."
             ),
         },
@@ -50,13 +50,13 @@ def build_request(recipient: str, reference: str) -> RequestPayment:
 async def request_payment(ctx: Context, user_address: str) -> None:
     recipient = str(_wallet.address()) if _wallet is not None else ""
     if not recipient:
-        ctx.logger.error("Desk wallet is missing; RequestPayment not sent")
+        ctx.logger.error("Lead Agent wallet is missing; RequestPayment not sent")
         return
     await ctx.send(user_address, build_request(recipient, str(ctx.session)))
 
 
 def verify_fet_payment(transaction_id: str, expected_amount_fet: str, sender: str, logger) -> bool:
-    """Confirm an atestfet transfer into the Desk wallet. False if it cannot be shown."""
+    """Confirm an atestfet transfer into the Lead Agent wallet. False if it cannot be shown."""
     if _wallet is None:
         logger.error("No wallet set")
         return False
@@ -103,20 +103,20 @@ async def on_commit(ctx: Context, sender: str, msg: CommitPayment):
     await ctx.send(sender, CompletePayment(transaction_id=msg.transaction_id))
     url = ctx.storage.get(f"deep:{sender}") or ""
     if not url:
-        from bluedesk.desk import create_text_chat
+        from bluedesk.lead import create_text_chat
 
-        await ctx.send(sender, create_text_chat("Intel: payment verified, but no URL was stored."))
+        await ctx.send(sender, create_text_chat("Phish Agent: payment verified, but no URL was stored."))
         return
-    from bluedesk.desk import create_text_chat
+    from bluedesk.lead import create_text_chat
 
-    await ctx.send(sender, create_text_chat("Intel:\n" + format_verdict(Intel().check(str(url))), end_session=True))
+    await ctx.send(sender, create_text_chat("Phish Agent:\n" + format_verdict(Phish().check(str(url))), end_session=True))
 
 
 @payment_proto.on_message(RejectPayment)
 async def on_reject(ctx: Context, sender: str, msg: RejectPayment):
-    from bluedesk.desk import create_text_chat
+    from bluedesk.lead import create_text_chat
 
     await ctx.send(
         sender,
-        create_text_chat(f"Desk: payment was not accepted ({msg.reason or 'no reason'}). The free link check still works."),
+        create_text_chat(f"Lead Agent: payment was not accepted ({msg.reason or 'no reason'}). The free link check still works."),
     )

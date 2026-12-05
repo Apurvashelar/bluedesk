@@ -1,4 +1,4 @@
-"""Desk: the mailbox agent. Other names are called in-process unless you split them later."""
+"""Lead Agent: the mailbox agent. Other names are called in-process unless you split them later."""
 
 from __future__ import annotations
 
@@ -18,31 +18,31 @@ from uagents_core.contrib.protocols.chat import (
     chat_protocol_spec,
 )
 
-from bluedesk.gate import Gate
-from bluedesk.intel import Intel
+from bluedesk.review import Review
+from bluedesk.phish import Phish
 from bluedesk.logic import plan_commits
-from bluedesk.patchman import PatchMan
-from bluedesk.breakman import Breakman
-from bluedesk.zerodon import Zerodon
+from bluedesk.patch import Patch
+from bluedesk.offsec import OffSec
+from bluedesk.vuln import Vuln
 
-NAME = "Desk"
+NAME = "Lead Agent"
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "fixtures" / "package.json"
 EXPRESS_FIXTURE = ROOT / "fixtures" / "express-compromised" / "package.json"
 REPO_FIXTURE = ROOT / "tests" / "fixtures" / "react-fe-exam" / ".vscode" / "tasks.json"
 EMAIL_FIXTURE = ROOT / "tests" / "fixtures" / "verify-account.eml"
 GREETING = (
-    "Desk here. Zerodon checks the npm pins, Gate re-checks them, PatchMan opens the pull request, "
-    "Intel reads a link or the report inbox, and Breakman scans only an allowlisted host after consent. "
+    "Lead Agent here. Vuln Agent checks the npm pins, Review Agent re-checks them, Patch Agent opens the pull request, "
+    "Phish Agent reads a link or the report inbox, and OffSec Agent scans only an allowlisted host after consent. "
     "Say 'scan repo' for the static tasks.json check, or 'check email' for the phishing fixture."
 )
 
 chat_proto = Protocol(spec=chat_protocol_spec)
-_zerodon = Zerodon()
-_gate = Gate()
-_patch = PatchMan()
-_intel = Intel()
-_breakman = Breakman()
+_vuln = Vuln()
+_review = Review()
+_patch = Patch()
+_phish = Phish()
+_offsec = OffSec()
 
 
 @dataclass
@@ -72,26 +72,26 @@ def handle_text(session: Session, text: str) -> tuple[str, bool]:
     prefix = ""
     if not inprocess():
         prefix = (
-            "Desk: DEMO_INPROCESS=0, but Zerodon, Gate, PatchMan, Intel, and Breakman "
+            "Lead Agent: DEMO_INPROCESS=0, but Vuln Agent, Review Agent, Patch Agent, Phish Agent, and OffSec Agent "
             "are still functions in this process.\n"
         )
     if lowered in {"hi", "hello", "start", "help"}:
         return prefix + GREETING, False
     if lowered == "ping":
-        return prefix + "Desk: pong", True
+        return prefix + "Lead Agent: pong", True
     if lowered in {"scan repo", "check repo"}:
         files = {".vscode/tasks.json": REPO_FIXTURE.read_text()}
-        return prefix + _zerodon.report_source(files), True
+        return prefix + _vuln.report_source(files), True
     if "email" in lowered and "check" in lowered:
-        return prefix + _intel.report_email(EMAIL_FIXTURE.read_text()), True
+        return prefix + _phish.report_email(EMAIL_FIXTURE.read_text()), True
     if lowered in {"check express", "check express fixture"}:
         session.package = json.loads(EXPRESS_FIXTURE.read_text())
         session.stage = "await_yes"
         return (
             prefix
-            + "Desk: asking Zerodon about the Express fork.\n"
-            + _zerodon.report(session.package)
-            + "\nReply yes and PatchMan will pin debug to 4.4.1. Gate re-checks after the pin.",
+            + "Lead Agent: asking Vuln Agent about the Express fork.\n"
+            + _vuln.report(session.package)
+            + "\nReply yes and Patch Agent will pin debug to 4.4.1. Review Agent re-checks after the pin.",
             False,
         )
     if "check" in lowered and ("fixture" in lowered or "package" in lowered):
@@ -99,39 +99,39 @@ def handle_text(session: Session, text: str) -> tuple[str, bool]:
         session.stage = "await_yes"
         return (
             prefix
-            + "Desk: asking Zerodon.\n"
-            + _zerodon.report(session.package)
-            + "\nReply yes and PatchMan will open the pull request. Gate runs between the two commits.",
+            + "Lead Agent: asking Vuln Agent.\n"
+            + _vuln.report(session.package)
+            + "\nReply yes and Patch Agent will open the pull request. Review Agent runs between the two commits.",
             False,
         )
     if lowered == "yes" and session.stage == "await_yes" and session.package is not None:
         commits = plan_commits(session.package)
         first_tree = commits[0][1] if commits else session.package
-        gate_line = _gate.report(first_tree)
+        review_line = _review.report(first_tree)
         pr_line = _patch.open_pr(session.package)
         session.stage = "idle"
         trace = "\n".join(message for message, _tree in commits)
-        return prefix + f"Desk:\n{trace}\n{gate_line}\n{pr_line}", True
+        return prefix + f"Lead Agent:\n{trace}\n{review_line}\n{pr_line}", True
     if lowered.startswith("deep scan"):
-        return prefix + _intel.deep_scan_notice(), False
+        return prefix + _phish.deep_scan_notice(), False
     if lowered.startswith("scan") or session.pending_scan:
         target = session.pending_scan
         if lowered.startswith("scan"):
             target = raw.split(maxsplit=1)[1] if " " in raw else ""
             session.pending_scan = target
         if "i am authorized to test this target" not in lowered:
-            return prefix + _breakman.card(target), False
+            return prefix + _offsec.card(target), False
         session.pending_scan = ""
-        return prefix + _breakman.report(target, raw), True
+        return prefix + _offsec.report(target, raw), True
     if "http://" in lowered or "https://" in lowered:
-        return prefix + _intel.report(raw), True
+        return prefix + _phish.report(raw), True
     return prefix + GREETING, False
 
 
 def build_agent() -> Agent:
     return Agent(
         name=NAME,
-        seed=os.environ.get("BLUEDESK_SEED", "desk-demo-seed-change-me"),
+        seed=os.environ.get("BLUEDESK_SEED", "lead-demo-seed-change-me"),
         port=int(os.environ.get("BLUEDESK_PORT", "8091")),
         mailbox=True,
         publish_agent_details=True,

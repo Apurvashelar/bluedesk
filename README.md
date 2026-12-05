@@ -1,6 +1,6 @@
 # BlueDesk
 
-Desk is a Fetch.ai mailbox agent. Zerodon pins known-malicious npm versions, Gate checks the file again, PatchMan opens the pull request, Intel checks links, and Breakman scans only an allowlisted host after consent. The work runs in one process (`DEMO_INPROCESS=1`).
+Lead Agent is a Fetch.ai mailbox agent. Vuln Agent pins known-malicious npm versions, Review Agent checks the file again, Patch Agent opens the pull request, Phish Agent checks links, and OffSec Agent scans only an allowlisted host after consent. The work runs in one process (`DEMO_INPROCESS=1`).
 
 ## Run the pin check
 
@@ -14,11 +14,11 @@ PYTHONPATH=. python3 -m unittest
 
 `print_pins.py` reads `fixtures/package.json` (chalk 5.6.1, debug 4.4.2). It does not run `npm install`.
 
-## Talk to Desk
+## Talk to Lead Agent
 
 ```bash
 export BLUEDESK_SEED="choose-a-long-random-seed"
-PYTHONPATH=. python3 -m bluedesk.desk
+PYTHONPATH=. python3 -m bluedesk.lead
 ```
 
 Leave that process running. Open the Agentverse Inspector link it prints and connect the mailbox. In ASI:One:
@@ -32,24 +32,24 @@ Leave that process running. Open the Agentverse Inspector link it prints and con
 
 ## Demo scenarios
 
-`check express` loads `fixtures/express-compromised/package.json`, a thin Express 5.3.0 app that pins `debug@4.4.2` (`MAL-2025-46974`, `GHSA-4x49-vf9v-38px`). Zerodon flags it, PatchMan pins to `4.4.1`, and Gate's re-check is clean. It is not a clone of Express, and nothing in that folder should be installed. `check fixture` is still the chalk@5.6.1 path.
+`check express` loads `fixtures/express-compromised/package.json`, a thin Express 5.3.0 app that pins `debug@4.4.2` (`MAL-2025-46974`, `GHSA-4x49-vf9v-38px`). Vuln Agent flags it, Patch Agent pins to `4.4.1`, and Review Agent's re-check is clean. It is not a clone of Express, and nothing in that folder should be installed. `check fixture` is still the chalk@5.6.1 path.
 
-`scan repo` asks Zerodon to read the local tasks.json fixture and flag the folder-open pattern. It does not clone or execute a remote repo. `check email` asks Intel to score the local spoofed mail. The link is the Safe Browsing test URL, matched from a local IOC set, so the malicious verdict does not need a network call.
+`scan repo` asks Vuln Agent to read the local tasks.json fixture and flag the folder-open pattern. It does not clone or execute a remote repo. `check email` asks Phish Agent to score the local spoofed mail. The link is the Safe Browsing test URL, matched from a local IOC set, so the malicious verdict does not need a network call.
 
-`python3 -m bluedesk.bureau` starts the same Desk process.
+`python3 -m bluedesk.bureau` starts the same Lead Agent process.
 
-PatchMan's default `GITHUB_REPO` is `Apurvashelar/kyuto-prod`. Set the variable only to point the pin pull request somewhere else. Breakman treats `kyuto-prod` as that owner-owned target and does not connect to it. `scanme.nmap.org` stays the only connectivity allowlist.
+Patch Agent's default `GITHUB_REPO` is `Apurvashelar/kyuto-prod`. Set the variable only to point the pin pull request somewhere else. OffSec Agent treats `kyuto-prod` as that owner-owned target and does not connect to it. `scanme.nmap.org` stays the only connectivity allowlist.
 
-## Secrets Desk does not have yet
+## Secrets Lead Agent does not have yet
 
 | Variable | Used by | If it is missing |
 | --- | --- | --- |
-| `GITHUB_TOKEN` | PatchMan | The pin text still prints. No pull request is opened. |
-| `GITHUB_REPO` | PatchMan | Defaults to `Apurvashelar/kyuto-prod`. Set `OWNER/REPO` to override. |
-| `GMAIL_ADDRESS` and `GMAIL_APP_PASSWORD` | Intel inbox | `python3 -m bluedesk.intel` exits with that message. Chat link checks still work. |
-| `VIRUSTOTAL_API_KEY` | Intel | The reply says VirusTotal Public API was not called. |
-| `URLSCAN_API_KEY` | Intel | The reply says urlscan.io was not called. |
-| `BLUEDESK_JUICE_SHOP` | Breakman | Optional host you own, for a baseline. scanme.nmap.org stays connectivity-only. The authorized owner-owned target is `kyuto-prod`. |
-| A funded Dorado wallet | Intel deep scan | The payment card can be sent, but verification stays false at 0 FET. |
+| `GITHUB_TOKEN` | Patch Agent | The pin text still prints. No pull request is opened. |
+| `GITHUB_REPO` | Patch Agent | Defaults to `Apurvashelar/kyuto-prod`. Set `OWNER/REPO` to override. |
+| `GMAIL_ADDRESS` and `GMAIL_APP_PASSWORD` | Phish Agent inbox | `python3 -m bluedesk.phish` exits with that message. Chat link checks still work. |
+| `VIRUSTOTAL_API_KEY` | Phish Agent | The reply says VirusTotal Public API was not called. |
+| `URLSCAN_API_KEY` | Phish Agent | The reply says urlscan.io was not called. |
+| `BLUEDESK_JUICE_SHOP` | OffSec Agent | Optional host you own, for a baseline. scanme.nmap.org stays connectivity-only. The authorized owner-owned target is `kyuto-prod`. |
+| A funded Dorado wallet | Phish Agent deep scan | The payment card can be sent, but verification stays false at 0 FET. |
 
 What was adapted from the Fetch examples and the market notes is in [docs/SKILLS.md](docs/SKILLS.md). The earlier build plan is in [docs/PLAN_FINAL.md](docs/PLAN_FINAL.md).

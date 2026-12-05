@@ -1,13 +1,13 @@
-"""PatchMan: open the pin pull request. Versions come from Zerodon, not from this class."""
+"""Patch Agent: open the pin pull request. Versions come from Vuln Agent, not from this class."""
 
 from __future__ import annotations
 
 from bluedesk.github_pr import GitHubConfigError, open_pin_pr
 
-NAME = "PatchMan"
+NAME = "Patch Agent"
 
 
-class PatchMan:
+class Patch:
     name = NAME
 
     def open_pr(self, package_json: dict) -> str:

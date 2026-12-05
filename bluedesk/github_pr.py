@@ -1,4 +1,4 @@
-"""PatchMan's GitHub REST calls. Token comes from the environment.
+"""Patch Agent's GitHub REST calls. Token comes from the environment.
 
 The default repo is the owner-owned Apurvashelar/kyuto-prod. GITHUB_REPO overrides it.
 """
@@ -59,7 +59,7 @@ def open_pin_pr(package_json: dict | None = None) -> str:
     for message, tree in commits:
         file_sha = _put_package(token, owner, name, message, tree, file_sha)
     body = (
-        "PatchMan opened this from Zerodon's pins. Gate re-checked before the second commit.\n\n"
+        "Patch Agent opened this from Vuln Agent's pins. Review Agent re-checked before the second commit.\n\n"
         + "\n".join(f"- {message}" for message, _ in commits)
         + "\n\nDo not npm install this tree. Clear the npm cache from a clean machine "
         "and rotate tokens the bad release could have read."
@@ -145,7 +145,7 @@ def _request(method: str, path: str, token: str, body: dict | None = None):
             "Authorization": f"Bearer {token}",
             "Accept": "application/vnd.github+json",
             "X-GitHub-Api-Version": "2022-11-28",
-            "User-Agent": "bluedesk-patchman",
+            "User-Agent": "bluedesk-patch",
             "Content-Type": "application/json",
         },
     )

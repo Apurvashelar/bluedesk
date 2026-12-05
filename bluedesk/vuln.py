@@ -1,13 +1,13 @@
-"""Zerodon: npm identity check. OSV facts only. Never installs the tree."""
+"""Vuln Agent: npm identity check. OSV facts only. Never installs the tree."""
 
 from __future__ import annotations
 
 from bluedesk.logic import Pin, RepoVerdict, classify_packages, scan_repo_source, supply_report
 
-NAME = "Zerodon"
+NAME = "Vuln Agent"
 
 
-class Zerodon:
+class Vuln:
     name = NAME
 
     def classify(self, package_json: dict) -> list[Pin]:

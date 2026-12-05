@@ -1,13 +1,13 @@
-"""Gate: re-check the file after a pin. Same advisory table, no second opinion model."""
+"""Review Agent: re-check the file after a pin. Same advisory table, no second opinion model."""
 
 from __future__ import annotations
 
 from bluedesk.logic import ReviewVerdict, rereview
 
-NAME = "Gate"
+NAME = "Review Agent"
 
 
-class Gate:
+class Review:
     name = NAME
 
     def review(self, package_json: dict) -> ReviewVerdict:
