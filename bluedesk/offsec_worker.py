@@ -148,7 +148,7 @@ def build_agent() -> Agent:
         mailbox=True,
         publish_agent_details=True,
         network="testnet",
-        handle="bluedesk-offsec",
+        handle=os.environ.get("OFFSEC_HANDLE", "bluedesk-offsec"),
         avatar_url="https://raw.githubusercontent.com/Apurvashelar/bluedesk/main/assets/avatars/offsec.jpg",
         readme_path=str(ROOT / "agentverse" / "offsec.md"),
         description="OffSec worker for allowlisted, consented ARTEX assessments.",
