@@ -314,6 +314,19 @@ class SupplyChainTest(unittest.TestCase):
         self.assertTrue(rows["chalk"]["malicious"])
         self.assertEqual(rows["chalk"]["osv"], "unreachable")
 
+    def test_osv_incomplete_read_keeps_local_hits(self):
+        import http.client
+
+        def flaky(request, timeout):
+            raise http.client.IncompleteRead(b"")
+
+        files = {"package.json": json.dumps(self.KYUTO)}
+        with mock.patch.object(supply_chain, "_open", flaky), mock.patch.dict("os.environ", {"BLUEDESK_OFFLINE": "0"}):
+            report = scan_files(files, online=True)
+        bad = {p["name"] for p in report.packages if p["malicious"]}
+        self.assertEqual(bad, {"chalk", "debug"})
+        self.assertEqual(report.verdict, "MALICIOUS")
+
     def test_offline_env_skips_network(self):
         with mock.patch.object(supply_chain, "_open", side_effect=AssertionError("network")), mock.patch.dict(
             "os.environ", {"BLUEDESK_OFFLINE": "1"}
@@ -336,6 +349,7 @@ class SupplyChainTest(unittest.TestCase):
         self.assertEqual(typosquat_of("lodahs"), "lodash")
         self.assertEqual(typosquat_of("express"), "")
         self.assertEqual(typosquat_of("ws"), "")
+        self.assertEqual(typosquat_of("preact"), "")
         self.assertEqual(supply_chain.spec_issue("git+https://github.com/a/b.git"), "git dependency (not from the npm registry)")
         self.assertIn("http tarball", supply_chain.spec_issue("https://x.example/a.tgz"))
         self.assertEqual(supply_chain.spec_issue("^1.2.3"), "")

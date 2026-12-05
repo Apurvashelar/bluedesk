@@ -445,7 +445,8 @@ _LINE_RULES: tuple[Rule, ...] = (
         "GuardDog shady-links",
         re.compile(
             r"https?://(?:[\w.-]*\.)?(?:pastebin\.com|jsonkeeper\.com|api\.npoint\.io|jsonbin\.io|ngrok(?:-free)?\.(?:io|app)|trycloudflare\.com|"
-            r"gist\.githubusercontent\.com|ipcheck\w*\.vercel\.app)|https?://\d{1,3}(?:\.\d{1,3}){3}:\d{2,5}",
+            r"gist\.githubusercontent\.com|ipcheck\w*\.vercel\.app)"
+            r"|https?://(?!127\.|0\.0\.0\.0|10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)\d{1,3}(?:\.\d{1,3}){3}:\d{2,5}",
             re.I,
         ),
     ),
@@ -743,7 +744,10 @@ def _scan_package_json(path: str, content: str, out: _Collector, online: bool) -
     try:
         rows = audit_package_json(pkg, online=online)
     except Exception:  # noqa: BLE001 - never break the scan on audit trouble
-        rows = []
+        try:
+            rows = audit_package_json(pkg, online=False)
+        except Exception:  # noqa: BLE001
+            rows = []
     for row in rows:
         row["file"] = path
         line = _find_line(content, f'"{row["name"]}"')

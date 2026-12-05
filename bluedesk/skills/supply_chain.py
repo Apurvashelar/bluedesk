@@ -39,6 +39,13 @@ TOP_NPM = frozenset(
 )
 
 
+# Real, popular packages that sit one edit away from a TOP_NPM name.
+_NOT_SQUATS = frozenset(
+    "preact color tslint sqlite dotenvx chai chalk-template koa-body redux-saga mysql2 vitest vite-node "
+    "nuxt3 yarn react-is express-ws".split()
+)
+
+
 def _offline() -> bool:
     return os.environ.get("BLUEDESK_OFFLINE", "").strip() == "1"
 
@@ -67,7 +74,7 @@ def _edit1(a: str, b: str) -> bool:
 def typosquat_of(name: str) -> str:
     """The popular package this name is one edit away from, or ''."""
     bare = name.split("/")[-1].lower()
-    if name.lower() in TOP_NPM or len(bare) < 5:
+    if name.lower() in TOP_NPM or name.lower() in _NOT_SQUATS or len(bare) < 5:
         return ""
     for popular in sorted(TOP_NPM):
         if len(popular) >= 5 and _edit1(bare, popular):
@@ -116,7 +123,7 @@ def osv_querybatch(pairs: list[tuple[str, str]]) -> dict[tuple[str, str], list[s
     try:
         with _open(request, OSV_TIMEOUT) as response:
             payload = json.loads(response.read(4_000_000).decode("utf-8", "replace"))
-    except (urllib.error.URLError, OSError, ValueError, TimeoutError):
+    except Exception:  # noqa: BLE001 - URLError, IncompleteRead, bad JSON: fall back to the local table
         return None
     results = payload.get("results") if isinstance(payload, dict) else None
     if not isinstance(results, list):
