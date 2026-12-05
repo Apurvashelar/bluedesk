@@ -227,9 +227,9 @@ _HOMOGLYPHS = str.maketrans({
 
 _URL_RE = re.compile(r"""(?:https?|ftp)://[^\s<>"'`{}|\\^]+|\bwww\.[a-z0-9-]+(?:\.[a-z0-9-]+)+[^\s<>"'`]*""", re.I)
 _DATA_URI_RE = re.compile(r"\bdata:[a-z]+/[a-z0-9.+-]+[;,][^\s\"'<>]{0,60}", re.I)
-_DEFANG_TOKEN_RE = re.compile(
-    r"[^\s<>\"']*(?:\[\.\]|\(\.\)|\{\.\}|\[dot\]|\(dot\)|\{dot\}|hxxps?|\[:\])[^\s<>\"']*", re.I
-)
+# Marker search runs per whitespace token (linear time; no backtracking over long blobs).
+_DEFANG_MARK_RE = re.compile(r"\[\.\]|\(\.\)|\{\.\}|\[dot\]|\(dot\)|\{dot\}|hxxps?|\[:\]", re.I)
+_TOKEN_SPLIT_RE = re.compile(r"[\s<>\"']+")
 _DOMAIN_RE = re.compile(r"^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9-]{2,59})$", re.I)
 _HEADER_LINE_RE = re.compile(
     r"^(from|to|cc|subject|date|received|return-path|reply-to|message-id|mime-version|content-type|"
@@ -265,6 +265,13 @@ def defang(value: str) -> str:
         return out.replace(".", "[.]")
     scheme, host, rest = m.group(1) or "", m.group(2), m.group(3)
     return scheme + host.replace(".", "[.]") + rest
+
+
+def _defang_text(text: str) -> str:
+    """Defang URLs and bare domains inside free text such as a Subject line."""
+    out = re.sub(r"\bhttp", "hxxp", text or "", flags=re.I)
+    return re.sub(r"\b((?:[a-z0-9-]{1,63}\.){1,10}[a-z]{2,24})\b",
+                  lambda m: m.group(1).replace(".", "[.]"), out, flags=re.I)
 
 
 def _defang_sender(sender: str) -> str:
@@ -305,6 +312,15 @@ def _domain_of(addr: str) -> str:
     if "@" not in address:
         return ""
     return address.rsplit("@", 1)[1].strip().strip(">").lower()
+
+
+def _max_distance(brand: str) -> int:
+    """Edit-distance budget: 2 for 7+ letter brands, 1 for 6; shorter brands need exact homoglyphs."""
+    return 2 if len(brand) >= 7 else 1 if len(brand) == 6 else 0
+
+
+def _is_domain(value: str) -> bool:
+    return 3 < len(value) <= 253 and bool(_DOMAIN_RE.match(value))
 
 
 def _levenshtein(a: str, b: str) -> int:
@@ -403,6 +419,7 @@ class _HtmlScan(HTMLParser):
         self.links: list[str] = []
         self.forms: list[dict] = []
         self.text: list[str] = []
+        self.outside: list[str] = []
         self._anchor: list | None = None
         self._form: dict | None = None
         self._skip = 0
@@ -449,6 +466,8 @@ class _HtmlScan(HTMLParser):
         self.text.append(data)
         if self._anchor is not None:
             self._anchor[1].append(data)
+        else:  # anchor display text is a claim, not a link; keep it out of URL extraction
+            self.outside.append(data)
 
 
 def _scan_html(html: str) -> _HtmlScan:
@@ -523,7 +542,7 @@ def _detect_kind(text: str) -> str:
         return "html"
     token = refang(text.strip())
     if token and len(token.split()) == 1:
-        if _URL_RE.fullmatch(token) or _DOMAIN_RE.match(token.rstrip("/")):
+        if len(token) <= 2048 and (_URL_RE.fullmatch(token) or _is_domain(token.rstrip("/"))):
             return "url"
     return "text"
 
@@ -620,16 +639,19 @@ def _analyze(raw, enrich) -> PhishReport:
     report = PhishReport(input_kind=kind)
 
     if kind in ("eml", "headers+body"):
-        if data_bytes is not None:
+        # Drop chat chatter before the first header line ("check this email\nFrom: ...").
+        lines = stripped.splitlines(keepends=True)
+        start = next((i for i, line in enumerate(lines) if _HEADER_LINE_RE.match(line)), 0)
+        if data_bytes is not None and start == 0:
             msg = email.message_from_bytes(data_bytes.lstrip())
         else:
-            msg = email.message_from_string(stripped)
+            msg = email.message_from_string("".join(lines[start:]))
         _analyze_message(msg, ctx, report)
     elif kind == "html":
         _ingest_html(stripped, ctx)
     elif kind == "url":
         token = refang(stripped)
-        if _DOMAIN_RE.match(token.rstrip("/")) and "://" not in token:
+        if _is_domain(token.rstrip("/")) and "://" not in token:
             ctx.add_domain(token.rstrip("/"))
         else:
             ctx.add_url(token)
@@ -641,11 +663,13 @@ def _analyze(raw, enrich) -> PhishReport:
 
     # Defanged IOCs inside any text (hxxp, [.], (dot)) -> refang and collect.
     for body in [stripped] + ctx.texts:
-        for token in _DEFANG_TOKEN_RE.findall(body):
+        for token in _TOKEN_SPLIT_RE.split(body):
+            if not (3 < len(token) <= 2048) or not _DEFANG_MARK_RE.search(token):
+                continue
             fixed = refang(token).strip(".,;:()[]<>\"'")
             if "://" in fixed:
                 ctx.add_url(fixed)
-            elif _DOMAIN_RE.match(fixed):
+            elif _is_domain(fixed):
                 ctx.add_domain(fixed)
 
     _check_urls(ctx)
@@ -661,7 +685,9 @@ def _analyze(raw, enrich) -> PhishReport:
     # Optional threat-intel enrichment: one call, deduped, capped IOC list.
     if enrich is not None:
         iocs: list[str] = []
-        for value in ctx.urls + ctx.domains + [a["sha256"] for a in ctx.attachments if a.get("sha256")]:
+        ranked = sorted(ctx.attachments, key=lambda a: not a.get("risky"))  # risky hashes first
+        hashes = [a["sha256"] for a in ranked if a.get("sha256")]
+        for value in hashes + ctx.urls + ctx.domains:
             if value and value not in iocs:
                 iocs.append(value)
         iocs = iocs[:ENRICH_CAP]
@@ -846,7 +872,7 @@ def _ingest_html(html: str, ctx: _Ctx) -> None:
     ctx.texts.append(" ".join(" ".join(scan.text).split()))
     for link in scan.links:
         ctx.add_url(link)
-    for url in _URL_RE.findall(refang(" ".join(scan.text))):
+    for url in _URL_RE.findall(refang(" ".join(scan.outside))):
         ctx.add_url(url)
     for m in _DATA_URI_RE.findall(html):
         ctx.add_url(m)
@@ -979,9 +1005,11 @@ def _lookalike(host: str, ctx: _Ctx, where: str) -> None:
                 hit = ("DOMAIN_BRAND_TOKEN", "high", f"Brand name '{brand}' inside a non-{brand} domain", 22)
             elif norm == brand:
                 hit = ("DOMAIN_LOOKALIKE", "high", f"Homoglyph lookalike of {brand}", 30)
-            elif len(brand) >= 5 and len(tok) >= 4 and _levenshtein(norm, brand) <= 2 and norm[:1] == brand[:1]:
-                hit = ("DOMAIN_LOOKALIKE", "high", f"Typosquat of {brand} (edit distance <= 2)", 30)
-            elif len(brand) >= 5 and brand in norm and norm != brand:
+            elif (len(brand) >= 6 and len(tok) >= 4 and norm[:1] == brand[:1]
+                  and _levenshtein(norm, brand) <= _max_distance(brand)):
+                hit = ("DOMAIN_LOOKALIKE", "high",
+                       f"Typosquat of {brand} (edit distance {_levenshtein(norm, brand)})", 30)
+            elif len(brand) >= 6 and brand in norm and norm != brand:
                 hit = hit or ("DOMAIN_BRAND_TOKEN", "medium", f"Brand '{brand}' embedded in domain", 15)
             if hit and hit[0] == "DOMAIN_LOOKALIKE":
                 break
@@ -1047,7 +1075,7 @@ def format_report(report: PhishReport, detail: str = "full") -> str:
 
     lines = [head,
              f"Sender: {_defang_sender(report.sender) or 'n/a'}",
-             f"Subject: {report.subject or 'n/a'}",
+             f"Subject: {_defang_text(report.subject) or 'n/a'}",
              f"Input: {report.input_kind}"]
 
     lines += ["", "Authentication"]

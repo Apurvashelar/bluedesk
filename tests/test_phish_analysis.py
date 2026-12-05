@@ -341,3 +341,41 @@ def test_poll_once_uses_engine():
     assert len(replies) == 1 and replies[0].startswith("Phish Agent: MALICIOUS")
     reply.assert_called_once()
     assert reply.call_args[0][2] == "desk@acme-corp.example"  # never the attacker Reply-To
+
+
+# ------------------------------------------------------------------ robustness / false positives
+
+def test_long_tokens_do_not_hang():
+    import time
+    for blob in ("x" * 200_000, '<html><img src="data:image/png;base64,' + "A" * 200_000 + '"></html>'):
+        start = time.monotonic()
+        analyze(blob)
+        assert time.monotonic() - start < 3
+
+
+@pytest.mark.parametrize("host", ["purchase-orders.example", "class-notes.example", "close.example",
+                                  "chair.example", "stack.example", "adore.example", "apply.example",
+                                  "pineapple.example", "amazing.example", "learning.example"])
+def test_common_words_are_not_brand_lookalikes(host):
+    r = analyze(f"https://{host}/")
+    assert not {"DOMAIN_LOOKALIKE", "DOMAIN_BRAND_TOKEN"} & rules(r), host
+    assert r.verdict == "clean"
+
+
+def test_anchor_display_text_is_not_a_url_to_block():
+    r = analyze(M365.read_bytes())
+    assert "https://login.microsoftonline.com/" not in r.urls
+    assert "login.microsoftonline.com" not in r.domains
+    assert "URL_ANCHOR_MISMATCH" in rules(r)
+
+
+def test_chat_prefix_before_headers_keeps_sender():
+    r = analyze("check this email\n" + BEC.read_text())
+    assert "dana.whitfield.office@gmail.com" in r.sender
+    assert "HDR_REPLYTO_MISMATCH" in rules(r)
+
+
+def test_risky_attachment_hash_is_sent_to_enrich_first():
+    seen = []
+    r = analyze(DOCUSIGN.read_bytes(), enrich=lambda iocs: seen.append(iocs) or [])
+    assert seen[0][0] == r.attachments[0]["sha256"]
