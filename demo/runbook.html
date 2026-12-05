@@ -26,7 +26,7 @@ table{width:100%;border-collapse:collapse}th,td{text-align:left;vertical-align:t
 <tr><th>Symptom</th><th>Do this</th></tr>
 <tr><td>No reply after 60 seconds</td><td>Open the task details panel or reload once, then resend. Do not redeploy.</td></tr>
 <tr><td>Lead says the worker is offline</td><td>Run the pgrep command above. Start the worker only if nothing prints.</td></tr>
-<tr><td>Audit says “PR already open”</td><td>Use the reset command in Story B and run it again.</td></tr>
+<tr><td>Audit says “PR already open”</td><td>Use the reset command in section C and run it again.</td></tr>
 <tr><td>verify_payment says lookup failed</td><td>Wait ten seconds and rerun. The explorer link works too.</td></tr>
 <tr><td>No CommitPayment line</td><td>Check the buyer balance. Rerun the buyer command once.</td></tr>
 <tr><td>Laptop is slow</td><td>Old ARTEX task sandboxes are still up. Stopping old ones is safe: <code>docker stop artex-worker-2 artex-egress-2 artex-worker-3 artex-egress-3</code></td></tr>
