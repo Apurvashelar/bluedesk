@@ -119,8 +119,11 @@ def describe(service: PaidService, payload: dict | None = None) -> str:
         text = service.description
     if service.show_price and "FET" not in text:
         price = f"{service.amount_fet} testnet FET (Dorado)"
-        if service.usd_hint:
-            price = f"{price} {service.usd_hint}"
+        hint = service.usd_hint
+        if not hint and service.name == PHISH_DEEP_SCAN:
+            hint = phish_usd_hint(service.amount_fet)
+        if hint:
+            price = f"{price} {hint}"
         text = f"{text}. Price: {price}"
     return text
 

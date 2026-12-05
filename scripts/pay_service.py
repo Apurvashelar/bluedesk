@@ -181,7 +181,9 @@ def main(argv: list[str] | None = None, default_message: str = DEEP_SCAN_MESSAGE
         if (_state["paid"] or listen) and is_done(text, done_regex):
             _log("final message received")
             os._exit(0)
-        if not listen and not _state["dispatched"] and ("worker offline" in lowered or "refused" in lowered):
+        if not listen and not _state["dispatched"] and any(
+            marker in lowered for marker in ("worker offline", "refused", "hit an error", "no allowlisted target")
+        ):
             os._exit(1)
 
     @chat_proto.on_message(ChatAcknowledgement)
@@ -202,6 +204,7 @@ def main(argv: list[str] | None = None, default_message: str = DEEP_SCAN_MESSAGE
             _log(f"transfer failed ({exc.__class__.__name__})")
             os._exit(1)
         _log(f"CommitPayment: {tx_hash}")
+        _state["paid"] = True
         await ctx.send(
             sender,
             CommitPayment(

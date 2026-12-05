@@ -141,6 +141,15 @@ class PaymentRegistryTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("half a US cent", request.description)
         self.assertIn("testnet", request.metadata["content"].lower())
 
+    def test_plain_phish_service_still_shows_fet_and_usd(self):
+        async def noop(*_args):
+            return None
+
+        register_service(PaidService("phish_deep_scan", "0.005", "Phish deep scan", noop))
+        request = payment.build_request("fetch1lead", "s", service="phish_deep_scan", payload={})
+        self.assertIn("0.005 testnet FET", request.description)
+        self.assertIn("half a US cent", request.description)
+
     async def test_no_wallet_leaves_no_pending_record(self):
         set_agent_wallet(None)
         ctx = _Ctx()
