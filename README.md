@@ -3,7 +3,7 @@
 ![tag:innovationlab](https://img.shields.io/badge/innovationlab-3D8BD3)
 ![tag:hackathon](https://img.shields.io/badge/hackathon-5F43F1)
 
-A security team you talk to in one chat. It flags a compromised npm pin, re-checks it, and opens the pull request that fixes it.
+A pay-per-use security team you talk to in one chat. Seven Fetch.ai agents vet GitHub repos for malware, triage phishing email for half a cent, enrich indicators against ten threat-intel sources, grade a live site, then open and review the fix PR.
 
 Built at the SJSU Fetch-a-thon 2026 for the Best Use of Fetch.ai track.
 
@@ -13,45 +13,47 @@ Built at the SJSU Fetch-a-thon 2026 for the Best Use of Fetch.ai track.
 - **Hosted endpoint:** `https://bluedesk-lead.onrender.com/submit`
 - **Demo video:** coming soon
 
-> **Tip for judges:** type in the ASI:One message box, not the To: search. Replies can take 1 to 2 minutes or need a reload. The phishing verdict may appear in ASI:One's task details panel instead of the chat bubble.
+> **Tip for judges:** type in the ASI:One message box, not the To: search. Replies can take 1 to 2 minutes or need a reload. A verdict may appear in ASI:One's task details panel instead of the chat bubble.
 
 ## Agents
 
-BlueDesk has seven roles behind two registered uAgents agents (Lead and the OffSec worker). The other five run in Lead's process.
+There are seven roles behind two registered uAgents agents: Lead (hosted on Render) and the OffSec worker (mailbox agent next to ARTEX). The five specialists run in Lead's process as skill modules under `bluedesk/skills/`.
 
-| Agent | What it does |
-|---|---|
-| Lead Agent | Takes your chat and routes each request. Hosted on Render, registered on Agentverse, reachable from ASI:One over the Agent Chat Protocol. |
-| Vuln Agent | Flags known-malicious npm versions and malicious folder-open tasks. |
-| Review Agent | Re-checks the pinned `package.json` before merge. |
-| Patch Agent | Opens the pull request that pins the safe version. |
-| Phish Agent | Gives a verdict on a link or an email. |
-| Threat Intel Agent | Looks up an npm version, URL, domain, IP, or hash against OSV and BlueDesk's IOC set, and defangs what it prints. |
-| OffSec Agent | Runs a free connectivity check on allowlisted hosts after consent. A paid `deep scan` requests 0.1 FET on the Dorado testnet, checks the payment, and hands the job to the OffSec worker (`agent1q2la8gcxfw5d3q8zq78es7fxvysuxwanyukugqcgqxs4kdy9scl3zlkd892`) for an ARTEX assessment. |
+| Agent | Skill | Built after |
+|---|---|---|
+| Lead Agent | Routing, the `full audit` pipeline, Payment Protocol seller, report-inbox polling | |
+| Vuln Agent | Read-only GitHub tarball scan: malicious code, North Korean Contagious Interview lures, secrets, npm pins checked against live OSV | GuardDog, Socket.dev, BeaverTail YARA, gitleaks |
+| Phish Agent | Email forensics: auth results, spoofing, lookalikes, links, attachments, lure/sentiment score, MITRE T1566; paid tier adds intel enrichment | eml_analyzer, Sublime rules |
+| Threat Intel Agent | Concurrent lookups across VirusTotal, urlscan.io, AbuseIPDB, OTX, URLhaus, ThreatFox, MalwareBazaar, Safe Browsing, OSV, and RDAP | IntelOwl, Cortex, msticpy |
+| OffSec Agent | Consent-gated passive web baseline with an A–F grade; paid ARTEX autonomous pentest through the worker | OWASP ZAP baseline, Mozilla Observatory, nuclei |
+| Patch Agent | Remediation PR with exact pins, advisories, and an aftercare checklist | Dependabot, Renovate |
+| Review Agent | Separate review of the real PR diff, posted to GitHub | danger.js, reviewdog |
 
 ## Demos
 
-1. **The September 2025 npm compromise.** A real Express 5.3.0 fork pins `debug@4.4.2` ([GHSA-4x49-vf9v-38px](https://github.com/advisories/GHSA-4x49-vf9v-38px), MAL-2025-46974). Say `check express`, then `yes`. Vuln Agent flags it, Review Agent re-checks it, and Patch Agent opens a pull request that pins `debug` to 4.4.1.
-2. **Phishing email.** Say `check email`. Phish Agent returns a verdict on a spoofed account-verification email.
-3. **Fake job-test repo.** Say `scan repo`. Vuln Agent flags a `.vscode/tasks.json` that runs when the folder opens and hides a base64 command-and-control URL. It reads the file and never runs it.
+1. **One prompt, every agent.** `full audit Apurvashelar/kyuto-prod I am authorized to test this target`. Vuln flags chalk 5.6.1 and debug 4.4.2 (the September 2025 npm hijack). Threat Intel confirms both on OSV. OffSec grades the live deployment. Patch opens [the fix PR](https://github.com/Apurvashelar/kyuto-prod/pull/1). Review posts its verdict on that PR.
+2. **North Korean fake job-test repo.** `is https://github.com/TommyMinion/DeFi-Market safe to open?` This is a live Contagious Interview lure named by [NVISO Labs](https://blog.nviso.eu/2025/11/13/contagious-interview-actors-now-utilize-json-storage-services-for-malware-delivery/). Vuln returns MALICIOUS with the decoded jsonkeeper stager and the `Function.constructor` loader at file:line, read from a tarball and never run.
+3. **Phishing for half a cent.** `check email` or `analyze email <raw email>` gives a free verdict. `phish scan sample` charges 0.005 testnet FET and adds threat-intel enrichment. Forwarding a suspicious email to the desk mailbox gets the verdict back by email.
+4. **Paid pentest.** `deep scan kyuto.apurvashelar.me I am authorized to test this target` charges 0.1 testnet FET and dispatches an ARTEX run to the OffSec worker.
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-    U[User] --> A[ASI:One chat]
+    U[User / judge] --> A[ASI:One chat]
     A -->|Agent Chat Protocol| AV[Agentverse]
-    AV --> L[Lead Agent, hosted on Render]
-    L --> V[Vuln Agent]
-    L --> R[Review Agent]
-    L --> P[Patch Agent]
-    L --> H[Phish Agent]
-    L --> O[OffSec Agent: free check, ports 80 and 443]
-    P --> GH[Pull request on the Express fork]
-    O --> T[Allowlisted hosts]
-    L -->|Payment Protocol, 0.1 FET on Dorado| W[OffSec worker agent]
-    W --> X[ARTEX assessment]
+    AV --> L[Lead Agent on Render]
+    M[Report inbox, IMAP] --> L
+    L --> V[Vuln: repo tarball + OSV]
+    L --> TI[Threat Intel: VT, urlscan, abuse.ch, OTX, GSB, OSV, RDAP]
+    L --> H[Phish: email forensics]
+    L --> O[OffSec: passive baseline]
+    L --> P[Patch: fix PR] --> R[Review: PR review on GitHub]
+    L -->|Payment Protocol, Dorado FET| U
+    L -->|DeepScanRequest over mailbox| W[OffSec worker] --> X[ARTEX]
 ```
+
+Configuration lives in `.env.example`: free API keys, `GITHUB_TOKEN`, `GMAIL_ADDRESS` / `GMAIL_APP_PASSWORD` for the report inbox, and `PHISH_FET_AMOUNT`.
 
 ## Authorized testing only
 

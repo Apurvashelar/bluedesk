@@ -190,7 +190,8 @@ def handle_text(session: Session, text: str) -> tuple[str, bool]:
     if routed is not None:
         return prefix + routed[0], routed[1]
     if lowered == "ping":
-        return prefix + "Lead Agent: pong", True
+        build = os.environ.get("RENDER_GIT_COMMIT", "")[:7]
+        return prefix + "Lead Agent: pong" + (f" (build {build})" if build else ""), True
     if lowered in {"scan repo", "check repo"}:
         files = {".vscode/tasks.json": REPO_FIXTURE.read_text()}
         return prefix + _vuln.report_source(files), True
@@ -338,16 +339,20 @@ def _route_enterprise(session: Session, raw: str, lowered: str) -> tuple[str, bo
         )
     if lowered.startswith("scan repo ") or lowered.startswith("check repo "):
         return _vuln.scan_repo(raw.split(maxsplit=2)[2]), True
-    target = _github_target(raw)
-    if target:
-        return _vuln.scan_repo(target), True
+    # Explicit commands keep their own agent even when the argument is a GitHub link.
+    if lowered.startswith(("intel", "threat intel", "deep scan", "scan ", "scan findings")):
+        return None
     from bluedesk.skills.phish_analysis import looks_like_email
 
     if lowered.startswith("analyze email") or lowered.startswith("phish "):
         body = raw.split(maxsplit=1)[1] if lowered.startswith("phish ") else raw[len("analyze email"):]
         return _phish.analyze(body.strip()) + _PHISH_UPSELL, True
+    # A pasted email is an email even if it links to GitHub (footer, or a GitHub-impersonation phish).
     if "\n" in raw and looks_like_email(raw):
         return _phish.analyze(raw) + _PHISH_UPSELL, True
+    target = _github_target(raw)
+    if target:
+        return _vuln.scan_repo(target), True
     return None
 
 
@@ -425,9 +430,12 @@ def build_agent() -> Agent:
 
 AGENTVERSE_NAME = "BlueDesk"
 AGENTVERSE_DESCRIPTION = (
-    "BlueDesk security desk: catches malicious npm pins (Sept 2025 debug/chalk compromise) and opens the pin PR, "
-    "flags phishing links and emails, statically checks fake job-test repos, and runs consent-gated scans."
+    "BlueDesk: a pay-per-use, seven-agent security desk. One prompt runs Vuln (malicious repos, North Korean fake job-test lures, "
+    "npm hijacks), Threat Intel (VirusTotal, urlscan, abuse.ch, OTX, OSV), OffSec (consented web baseline, paid ARTEX pentest), "
+    "Patch (fix PR) and Review (PR review). Phish Agent triages emails for half a cent on the Fetch.ai Payment Protocol."
 )
+
+
 STARTER_PROMPTS = [
     "help",
     "full audit Apurvashelar/kyuto-prod I am authorized to test this target",
@@ -463,7 +471,7 @@ def register_with_agentverse() -> bool:
         description=AGENTVERSE_DESCRIPTION,
         readme=(ROOT / "bluedesk" / "AGENT_README.md").read_text(),
         starter_prompts=STARTER_PROMPTS,
-        metadata={"categories": ["security"], "tags": ["security", "npm", "phishing", "supply-chain"], "is_public": "True"},
+        metadata={"categories": ["security"], "tags": ["security", "npm", "phishing", "supply-chain", "threat-intel", "pentest", "payments"], "is_public": "True"},
     )
     credentials = RegistrationRequestCredentials(agentverse_api_key=api_key, agent_seed_phrase=agent_seed())
     return register_agent(request, AgentverseConfig(), credentials)

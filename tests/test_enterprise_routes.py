@@ -58,6 +58,32 @@ class RouteTest(unittest.TestCase):
         self.assertEqual((target, consent), ("github.com/a/b", False))
 
 
+class RoutingOrderTest(unittest.TestCase):
+    def test_intel_on_a_github_url_stays_with_intel(self):
+        with mock.patch("bluedesk.lead._vuln.scan_repo") as scan, mock.patch(
+            "bluedesk.lead._intel.lookup", return_value="Threat Intel Agent: x"
+        ):
+            text, _ = handle_text(Session(), "intel https://github.com/foo/bar")
+        scan.assert_not_called()
+        self.assertTrue(text.startswith("Threat Intel Agent"))
+
+    def test_email_with_a_github_link_is_still_an_email(self):
+        raw = (
+            "From: GitHub <noreply@githuh-security.example>\nTo: dev@acme.example\nSubject: Verify your account now\n\n"
+            "Your account will be suspended. Verify immediately: https://github.com/login-verify/x\n"
+        )
+        with mock.patch("bluedesk.lead._vuln.scan_repo") as scan:
+            text, _ = handle_text(Session(), raw)
+        scan.assert_not_called()
+        self.assertTrue(text.startswith("Phish Agent"))
+
+    def test_bare_github_url_goes_to_vuln(self):
+        with mock.patch("bluedesk.lead._vuln.scan_repo", return_value="Vuln Agent: CLEAN") as scan:
+            text, _ = handle_text(Session(), "is https://github.com/foo/bar safe?")
+        scan.assert_called_once_with("https://github.com/foo/bar")
+        self.assertIn("Vuln Agent", text)
+
+
 class AuditPipelineTest(unittest.TestCase):
     def test_every_agent_reports_and_failures_do_not_stop_the_audit(self):
         report = SimpleNamespace(
