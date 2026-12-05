@@ -62,7 +62,14 @@ class ProfileLimitsTest(unittest.TestCase):
     def test_agentverse_profile_fields_fit(self):
         from bluedesk.lead import AGENTVERSE_DESCRIPTION, ROOT
 
+        from bluedesk.lead import STARTER_PROMPTS
+        from bluedesk.specialists import SPECIALISTS
+
         self.assertLessEqual(len(AGENTVERSE_DESCRIPTION), 300)
+        self.assertLessEqual(len(STARTER_PROMPTS), 5)
+        for spec in SPECIALISTS:
+            self.assertLessEqual(len(spec.prompts), 5)
+            self.assertLessEqual(len(spec.description), 300)
         self.assertLessEqual(len((ROOT / "bluedesk" / "AGENT_README.md").read_text()), 80000)
 
 

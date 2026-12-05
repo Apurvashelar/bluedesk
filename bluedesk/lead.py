@@ -445,9 +445,8 @@ STARTER_PROMPTS = [
     "help",
     "full audit Apurvashelar/kyuto-prod I am authorized to test this target",
     "check email",
-    "phish scan sample",
-    "scan repo",
-    "intel debug@4.4.2",
+    "pricing",
+    "is https://github.com/TommyMinion/DeFi-Market safe to open?",
 ]
 
 
