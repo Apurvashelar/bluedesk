@@ -44,14 +44,21 @@ _REPO_REMEDIATION = (
     "Delete .vscode/tasks.json. Rotate credentials if the folder was already opened."
 )
 _URL_RE = re.compile(r"https?://[^\s<>\"']+")
-_ALLOWLIST = frozenset({"scanme.nmap.org"})
+_ALLOWLIST = frozenset(
+    {
+        "scanme.nmap.org",
+        "kyuto-prod.onrender.com",
+        "kyuto.apurvashelar.me",
+    }
+)
 _OWNER_REPO = "apurvashelar/kyuto-prod"
 _SCAN_PORTS = (80, 443)
 _DISCLAIMER = (
-    "Authorized testing only. The owner-owned target is Apurvashelar/kyuto-prod "
-    "(acknowledged, no socket). Connectivity checks are limited to scanme.nmap.org. "
-    "BLUEDESK_JUICE_SHOP, if set, is ZAP baseline or nuclei info/low, and only if "
-    "that program is installed. No exploit payloads."
+    "Authorized testing only. The owner-owned repo Apurvashelar/kyuto-prod is "
+    "acknowledged with no socket. Connectivity checks are scanme.nmap.org, "
+    "kyuto-prod.onrender.com (https://kyuto-prod.onrender.com), and "
+    "kyuto.apurvashelar.me. BLUEDESK_JUICE_SHOP, if set, is ZAP baseline or "
+    "nuclei info/low, and only if that program is installed. No exploit payloads."
 )
 _AFTERCARE = (
     "Do not npm install this tree. After the pin, from a clean machine, "
@@ -392,16 +399,21 @@ def scan_target(
             summary="Juice Shop baseline finished or the scanner was not installed.",
         )
     connect = probe or _connect
+    scope = (
+        "scanme.nmap.org permits port scans, not exploit testing."
+        if host == "scanme.nmap.org"
+        else "This owner-owned host is a connectivity check, not an exploit scan."
+    )
     evidence = [
         f"Allowlisted connectivity check of {host} on ports {list(_SCAN_PORTS)}.",
-        "nuclei and ZAP were not run. scanme.nmap.org permits port scans, not exploit testing.",
+        f"nuclei and ZAP were not run. {scope}",
     ]
     evidence.extend(connect(host, port) for port in _SCAN_PORTS)
     finding = Finding(
         type="connectivity",
         severity="info",
         description=" ".join(evidence),
-        suggested_fix="Do not point an exploit scanner at scanme.nmap.org.",
+        suggested_fix="Do not point an exploit scanner at this host.",
     )
     return ScanReport(
         host,

@@ -138,6 +138,43 @@ class LogicTest(unittest.TestCase):
         self.assertEqual(refused.status, "refused")
         self.assertEqual(called, [])
 
+    def test_kyuto_hosts_are_on_the_allowlist_without_env(self):
+        os.environ.pop("BLUEDESK_JUICE_SHOP", None)
+        reset_scan_limits()
+        called = []
+
+        def probe(host, port):
+            called.append((host, port))
+            return f"{host}:{port}"
+
+        refused = scan_target("kyuto-prod.onrender.com", "please scan", probe=probe)
+        self.assertEqual(refused.status, "refused")
+        self.assertEqual(called, [])
+
+        live = scan_target(
+            "https://kyuto-prod.onrender.com/app",
+            "I am authorized to test this target",
+            probe=probe,
+            baseline=lambda host: called.append(("baseline", host)) or ["unused"],
+        )
+        self.assertEqual(live.status, "completed")
+        self.assertEqual(live.target, "kyuto-prod.onrender.com")
+        self.assertEqual(live.findings[0].type, "connectivity")
+        self.assertEqual(called, [("kyuto-prod.onrender.com", 80), ("kyuto-prod.onrender.com", 443)])
+
+        reset_scan_limits()
+        called.clear()
+        soon = scan_target(
+            "kyuto.apurvashelar.me",
+            "I am authorized to test this target",
+            probe=probe,
+            baseline=lambda host: called.append(("baseline", host)) or ["unused"],
+        )
+        self.assertEqual(soon.status, "completed")
+        self.assertEqual(soon.target, "kyuto.apurvashelar.me")
+        self.assertEqual(soon.findings[0].type, "connectivity")
+        self.assertEqual(called, [("kyuto.apurvashelar.me", 80), ("kyuto.apurvashelar.me", 443)])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -89,6 +89,20 @@ class LeadPathTest(unittest.TestCase):
         self.assertIn("No connection was opened", text)
         self.assertTrue(done)
 
+    def test_offsec_scans_the_live_kyuto_host_after_consent(self):
+        session = Session()
+        text, done = handle_text(session, "scan https://kyuto-prod.onrender.com")
+        self.assertIn("kyuto-prod.onrender.com", text)
+        self.assertIn("I am authorized to test this target", text)
+        self.assertFalse(done)
+        with mock.patch("bluedesk.logic._connect", return_value="tcp mocked"):
+            text, done = handle_text(session, "I am authorized to test this target")
+        self.assertIn("completed", text)
+        self.assertIn("Connectivity check only", text)
+        self.assertIn("kyuto-prod.onrender.com", text)
+        self.assertIn("not an exploit scan", text)
+        self.assertTrue(done)
+
     def test_offsec_acks_owner_owned_kyuto_prod_without_a_connection(self):
         session = Session()
         text, done = handle_text(session, "scan kyuto-prod")

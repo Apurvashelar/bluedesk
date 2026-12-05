@@ -9,7 +9,7 @@ The demo path is still `logic.py`. These names are the chat voices, not six proc
 | Patch Agent | GitHub REST, not an MCP server | `GITHUB_TOKEN` and `GITHUB_REPO` (default `Apurvashelar/kyuto-prod`). Two commits, Review Agent between them. |
 | Review Agent | same advisory table as Vuln Agent | Re-reads the file. Does not call an LLM. |
 | Phish Agent | fet-example seller, honest free APIs | Link check names VirusTotal Public API and urlscan.io only when called. Deep scan asks for 0.1 FET on Dorado (`atestfet`) before those calls. IMAP inbox is `python -m bluedesk.phish`. |
-| OffSec Agent | security-scanner report shape, consented baseline | Consent sentence plus allowlist. The owner-owned authorized target is Apurvashelar/kyuto-prod and is acknowledged with no socket. scanme.nmap.org is a connectivity check only. Juice Shop, if configured, is ZAP baseline or nuclei info/low when the binary exists. The report uses type, severity, description, and suggested fix. It is not the Vuln Agent path. |
+| OffSec Agent | security-scanner report shape, consented baseline | Consent sentence plus allowlist. The owner-owned repo Apurvashelar/kyuto-prod is acknowledged with no socket. scanme.nmap.org, kyuto-prod.onrender.com (https://kyuto-prod.onrender.com), and kyuto.apurvashelar.me are connectivity checks. Say `scan kyuto-prod.onrender.com`, then `I am authorized to test this target`. Juice Shop, if configured, is ZAP baseline or nuclei info/low when the binary exists. The report uses type, severity, description, and suggested fix. It is not the Vuln Agent path. |
 
 `DEMO_INPROCESS` defaults to 1, same idea as the hackathon quickstarter's orchestrator but without a process per name. `python -m bluedesk.bureau` starts Lead Agent only.
 

@@ -26,7 +26,7 @@ Leave that process running. Open the Agentverse Inspector link it prints and con
 1. `check fixture`
 2. `yes`
 3. Paste `https://testsafebrowsing.appspot.com/s/phishing.html`
-4. `scan scanme.nmap.org`, then reply `I am authorized to test this target` (connectivity only). `scan kyuto-prod` is the owner-owned target and opens no socket.
+4. `scan kyuto-prod.onrender.com`, then reply `I am authorized to test this target` (connectivity only). `scanme.nmap.org` stays on the allowlist. `scan kyuto.apurvashelar.me` is the same check once https://kyuto.apurvashelar.me resolves. `scan kyuto-prod` is the owner-owned repo and opens no socket.
 5. `check express` for the September 2025 debug pin, then `yes`
 6. `scan repo` for the static tasks.json IOC, or `check email` for the spoofed phishing fixture
 
@@ -38,7 +38,7 @@ Leave that process running. Open the Agentverse Inspector link it prints and con
 
 `python3 -m bluedesk.bureau` starts the same Lead Agent process.
 
-Patch Agent's default `GITHUB_REPO` is `Apurvashelar/kyuto-prod`. Set the variable only to point the pin pull request somewhere else. OffSec Agent treats `kyuto-prod` as that owner-owned target and does not connect to it. `scanme.nmap.org` stays the only connectivity allowlist.
+Patch Agent's default `GITHUB_REPO` is `Apurvashelar/kyuto-prod`. Set the variable only to point the pin pull request somewhere else. OffSec Agent's connectivity allowlist is `scanme.nmap.org`, `kyuto-prod.onrender.com` (https://kyuto-prod.onrender.com), and `kyuto.apurvashelar.me`. `scan kyuto-prod` still acknowledges the repo and opens no socket.
 
 ## Secrets Lead Agent does not have yet
 
@@ -50,7 +50,7 @@ Patch Agent's default `GITHUB_REPO` is `Apurvashelar/kyuto-prod`. Set the variab
 | `GMAIL_ADDRESS` and `GMAIL_APP_PASSWORD` | Phish Agent inbox | `python3 -m bluedesk.phish` exits with that message. Chat link checks still work. |
 | `VIRUSTOTAL_API_KEY` | Phish Agent | The reply says VirusTotal Public API was not called. |
 | `URLSCAN_API_KEY` | Phish Agent | The reply says urlscan.io was not called. |
-| `BLUEDESK_JUICE_SHOP` | OffSec Agent | Optional host you own, for a baseline. scanme.nmap.org stays connectivity-only. The authorized owner-owned target is `kyuto-prod`. |
+| `BLUEDESK_JUICE_SHOP` | OffSec Agent | Optional extra host for a baseline. The built-in connectivity allowlist already includes scanme.nmap.org, kyuto-prod.onrender.com, and kyuto.apurvashelar.me. |
 | A funded Dorado wallet | Phish Agent deep scan | The payment card can be sent, but verification stays false at 0 FET. |
 
 What was adapted from the Fetch examples and the market notes is in [docs/SKILLS.md](docs/SKILLS.md). The earlier build plan is in [docs/PLAN_FINAL.md](docs/PLAN_FINAL.md).

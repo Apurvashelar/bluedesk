@@ -16,8 +16,10 @@ class OffSec:
         return (
             f"{self.name}: authorized testing only.\n"
             f"Target: {shown}\n"
-            "Allowlist: scanme.nmap.org (connectivity only). "
-            "Owner-owned authorized target: Apurvashelar/kyuto-prod (no socket). "
+            "Allowlist: scanme.nmap.org, kyuto-prod.onrender.com "
+            "(https://kyuto-prod.onrender.com), and kyuto.apurvashelar.me "
+            "(connectivity only). "
+            "Owner-owned repo: Apurvashelar/kyuto-prod (no socket). "
             "BLUEDESK_JUICE_SHOP is ZAP baseline or nuclei info/low, if installed.\n"
             f"Reply with the target and this sentence: {CONSENT}"
         )
