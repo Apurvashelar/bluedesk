@@ -19,7 +19,6 @@ from uagents_core.contrib.protocols.payment import (
     CancelPayment,
     CommitPayment,
     CompletePayment,
-    RejectPayment,
     RequestPayment,
     payment_protocol_spec,
 )
@@ -139,10 +138,6 @@ def main() -> None:
     async def on_cancel(ctx: Context, sender: str, msg: CancelPayment):
         print(f"CancelPayment: {msg.reason}", flush=True)
         os._exit(1)
-
-    @payment_proto.on_message(RejectPayment)
-    async def on_reject(ctx: Context, sender: str, msg: RejectPayment):
-        print(f"RejectPayment: {msg.reason}", flush=True)
 
     agent.include(chat_proto, publish_manifest=True)
     agent.include(payment_proto, publish_manifest=True)
