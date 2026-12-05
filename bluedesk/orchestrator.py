@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from dataclasses import dataclass, field
 from typing import Callable, Iterator
 
@@ -78,7 +79,7 @@ def _step_intel(state: AuditState) -> str:
 
 def _step_offsec(state: AuditState) -> str:
     from bluedesk.logic import allowlisted_host
-    from bluedesk.skills.web_baseline import assess, format_baseline
+    from bluedesk.offsec import OffSec
 
     slug = f"{state.owner}/{state.repo}".lower()
     host = deployments().get(slug, "")
@@ -94,9 +95,10 @@ def _step_offsec(state: AuditState) -> str:
     if not allowlisted_host(host):
         state.lines["offsec"] = "refused (not allowlisted)"
         return f"OffSec Agent: refused. {host} is not on the allowlist."
-    report = assess(host)
-    state.lines["offsec"] = f"{host} grade {getattr(report, 'grade', '?')}"
-    return format_baseline(report, "full")
+    text = OffSec().assess(host)
+    match = re.search(r"grade ([A-F][+-]?)", text)
+    state.lines["offsec"] = f"{host} grade {match.group(1)}" if match else f"{host}: see OffSec report"
+    return text
 
 
 def _step_patch(state: AuditState) -> str:
