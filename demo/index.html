@@ -222,6 +222,11 @@
   .go { display: inline-block; margin-top: 30px; font-size: 28px; font-weight: 800; color: var(--bg); background: var(--accent2); border-radius: 999px; padding: 12px 28px; }
 
   .runbook { position: absolute; left: 120px; top: 40px; font-size: 18px; color: #5b7090; text-decoration: none; }
+  .trio { display: grid; grid-template-columns: repeat(3, 1fr); gap: 34px; }
+  .trio .clip { height: 560px; }
+  .trio .clip .pic { height: 270px; flex: none; }
+  .trio .clip .cap { font-size: 28px; padding: 28px; }
+  .trio .clip .cap span { font-size: 19px; margin-bottom: 14px; }
   .hint { position: absolute; right: 120px; top: 40px; font-size: 18px; color: #5b7090; }
 </style>
 </head>
@@ -232,371 +237,68 @@
   <section class="slide">
     <div class="title-wrap">
       <div class="kicker">SJSU Fetch-a-thon 2026 · Best Use of Fetch.ai</div>
-      <h1>BlueDesk<br>your on-demand<br><span class="accent">AI security team</span></h1>
-      <p class="lead">Seven agents. One chat in ASI:One. Pay per task.</p>
-      <div class="avatar-row">
-        <img src="../assets/avatars/lead.jpg" alt="Lead">
-        <img src="../assets/avatars/vuln.jpg" alt="Vuln">
-        <img src="../assets/avatars/phish.jpg" alt="Phish">
-        <img src="../assets/avatars/intel.jpg" alt="Threat Intel">
-        <img src="../assets/avatars/offsec.jpg" alt="OffSec">
-        <img src="../assets/avatars/patch.jpg" alt="Patch">
-        <img src="../assets/avatars/review.jpg" alt="Review">
-      </div>
-      <div class="pill-row">
-        <span class="pill">Built on Fetch.ai</span>
-        <span class="pill">uAgents</span>
-        <span class="pill">Agentverse</span>
-        <span class="pill">ASI:One</span>
-        <span class="pill">Payment Protocol</span>
-      </div>
+      <h1>BlueDesk<br><span class="accent">A security team you can chat with</span></h1>
+      <p class="lead">For small businesses. Ask a question, get an answer, pay only when you need more.</p>
+      <div class="avatar-row"><img src="../assets/avatars/lead.jpg" alt=""><img src="../assets/avatars/vuln.jpg" alt=""><img src="../assets/avatars/phish.jpg" alt=""><img src="../assets/avatars/intel.jpg" alt=""><img src="../assets/avatars/offsec.jpg" alt=""><img src="../assets/avatars/patch.jpg" alt=""><img src="../assets/avatars/review.jpg" alt=""></div>
     </div>
   </section>
 
   <section class="slide">
     <div class="kicker">The problem</div>
-    <h2>Small companies get<br>enterprise attacks.</h2>
-    <div class="attacks">
-      <div class="attack">
-        <div class="when">Sept 2025</div>
-        <div class="what">npm accounts behind chalk and debug taken over</div>
-      </div>
-      <div class="attack">
-        <div class="when">Ongoing</div>
-        <div class="what">North Korean fake job-interview repos that run on open</div>
-      </div>
-      <div class="attack">
-        <div class="when">Every week</div>
-        <div class="what">Credential phishing aimed at finance teams</div>
-      </div>
-    </div>
-    <div class="gap">
-      <div>What a startup has:</div>
-      <div class="x"><span>SOC</span><span>Email security vendor</span><span>Pentest retainer</span></div>
-    </div>
+    <h2>Small businesses get attacked too</h2>
+    <div class="trio"><a class="clip" href="https://www.microsoft.com/en-us/security/blog/2026/03/11/contagious-interview-malware-delivered-through-fake-developer-job-interviews/" target="_blank" rel="noopener"><div class="pic dk"><img src="img/news/msci.jpg" alt=""></div><div class="cap"><span>Fake job offers</span>A "job" sends you files that infect your computer when you open them</div></a><a class="clip" href="https://www.aikido.dev/blog/npm-debug-and-chalk-packages-compromised" target="_blank" rel="noopener"><div class="pic"><img src="img/news/aikido.jpg" alt=""></div><div class="cap"><span>Poisoned software parts</span>Hackers slipped bad code into building blocks that many apps use</div></a><a class="clip" href="https://therecord.media/artex-ai-tool-fbi-flash-alert" target="_blank" rel="noopener"><div class="pic"><img src="img/news/therecord.jpg" alt=""></div><div class="cap"><span>Hackers using AI</span>The FBI warns that AI tools now run attacks at machine speed</div></a></div>
   </section>
 
   <section class="slide">
-    <div class="kicker">What we built</div>
-    <h2 style="font-size:60px">One lead, six specialists</h2>
-    <div class="feat">
-      <div class="f"><div class="h"><img src="../assets/avatars/vuln.jpg" alt=""><b>Vuln</b></div><p>Reads a GitHub repo <b>without cloning it</b>. 221 gitleaks secret rules, 13 GuardDog npm heuristics, malicious versions from OSV, fake-interview lures.</p></div>
-      <div class="f"><div class="h"><img src="../assets/avatars/phish.jpg" alt=""><b>Phish</b></div><p><b>About 65 detections</b> on a reported email, 21 of them Sublime Security rules. MITRE ATT&amp;CK tags and next steps for that attack.</p></div>
-      <div class="f"><div class="h"><img src="../assets/avatars/intel.jpg" alt=""><b>Threat Intel</b></div><p><b>13 sources</b>, including VirusTotal, abuse.ch, NVD, EPSS and CISA KEV. Paste a whole alert, get one triage table.</p></div>
-      <div class="f"><div class="h"><img src="../assets/avatars/offsec.jpg" alt=""><b>OffSec</b></div><p>With consent: headers, TLS, exposed files, SPF and DMARC, <b>graded A to F</b>. Paid tier: an ARTEX autonomous pentest.</p></div>
-      <div class="f"><div class="h"><img src="../assets/avatars/patch.jpg" alt=""><b>Patch</b></div><p>Picks a safe version, updates the lockfile and <b>opens the pull request</b> with advisory links and an incident checklist.</p></div>
-      <div class="f"><div class="h"><img src="../assets/avatars/review.jpg" alt=""><b>Review</b></div><p><b>46 security checks</b> on the lines a pull request adds: code flaws, secrets, CI risks. Posts its review on GitHub.</p></div>
-    </div>
-    <div class="quip"> <b>Lead</b> routes the request, runs the full audit, takes payment and hands you one report.</div>
+    <div class="kicker">What BlueDesk does</div>
+    <h2>Like a security team, in one chat</h2>
+    <div class="team"><div class="card"><img src="../assets/avatars/lead.jpg" alt=""><div><div class="name">Front desk</div><div class="job">Takes your request</div></div></div><div class="card"><img src="../assets/avatars/vuln.jpg" alt=""><div><div class="name">Code checker</div><div class="job">Is this download safe?</div></div></div><div class="card"><img src="../assets/avatars/phish.jpg" alt=""><div><div class="name">Email checker</div><div class="job">Is this email a scam?</div></div></div><div class="card"><img src="../assets/avatars/intel.jpg" alt=""><div><div class="name">Link checker</div><div class="job">Is this website known to be bad?</div></div></div><div class="card"><img src="../assets/avatars/offsec.jpg" alt=""><div><div class="name">Tester</div><div class="job">Looks for weak spots in your site</div></div></div><div class="card"><img src="../assets/avatars/patch.jpg" alt=""><div><div class="name">Fixer</div><div class="job">Prepares the repair</div></div></div><div class="card"><img src="../assets/avatars/review.jpg" alt=""><div><div class="name">Second reviewer</div><div class="job">Checks the repair</div></div></div><div class="card cta"><div class="big">Seven AI agents</div><div class="small">One conversation</div></div></div>
   </section>
 
   <section class="slide">
-    <div class="kicker">Verification</div>
-    <h2>Verdicts are checked by a three-agent Tribunal</h2>
-    <div class="flow">
-      <div class="node">Specialist verdict<small>Deterministic analysis</small></div>
-      <div class="arrow">→</div>
-      <div class="stack">
-        <div class="node adv">Advocate</div>
-        <div class="node dev">Devil's Advocate</div>
-      </div>
-      <div class="arrow">→</div>
-      <div class="node judge">Judge<small>ASI:One asi1-mini</small></div>
-      <div class="arrow">→</div>
-      <div class="rulings">
-        <div class="ruling u">UPHELD</div>
-        <div class="ruling d">DOWNGRADED</div>
-        <div class="ruling e">ESCALATED</div>
-        <div class="conf">+ confidence score</div>
-      </div>
-    </div>
-    <div class="meta">Phish, Vuln and Review verdicts. Two sub-agents argue in parallel, the Judge rules in 1.5 to 4 seconds.</div>
-    <div class="rails">
-      <div class="rail">Moves a verdict one level at most<span>Enforced in code</span></div>
-      <div class="rail">Known-bad evidence is never argued down<span>Defense against prompt injection</span></div>
-      <div class="rail">Model fails or times out?<span>The original verdict stands</span></div>
-    </div>
-  </section>
-
-  <section class="slide" data-k="gig">
-    <div class="kicker">Incident 1 · fake job offers</div>
-    <h2 style="font-size:54px;margin-bottom:30px">North Korean campaigns send developers repositories that run malware</h2>
-    <div class="gig">
-      <div class="quad">
-        <a class="clip" href="https://www.microsoft.com/en-us/security/blog/2026/03/11/contagious-interview-malware-delivered-through-fake-developer-job-interviews/" target="_blank" rel="noopener"><div class="pic dk"><img src="img/news/msci.jpg" alt="Microsoft headline"></div><div class="cap"><span>Microsoft · Mar 2026</span>Contagious Interview: fake recruiters, active since at least December 2022</div></a>
-        <a class="clip" href="https://www.atlassian.com/blog/how-we-build/disrupting-contagious-interview" target="_blank" rel="noopener"><div class="pic"><img src="img/news/atlassian.jpg" alt="Atlassian headline"></div><div class="cap"><span>Atlassian · Sep 2026</span>Thousands of normal-looking lines, with the payload hidden in a few</div></a>
-        <a class="clip" href="https://thehackernews.com/2026/01/north-korea-linked-hackers-target.html" target="_blank" rel="noopener"><div class="pic"><img src="img/news/thn.jpg" alt="The Hacker News headline"></div><div class="cap"><span>The Hacker News · Jan 2026</span>A VS Code task set to run on folderOpen</div></a>
-        <a class="clip" href="https://www.abstract.security/blog/contagious-interview-tracking-the-vs-code-tasks-infection-vector" target="_blank" rel="noopener"><div class="pic dk"><img src="img/news/abstract.jpg" alt="Abstract Security headline"></div><div class="cap"><span>Abstract Security · Jan 2026</span>Open the project, run the malware. No extra click needed after trust</div></a>
-      </div>
-      <div>
-        <div class="bubble">"I received this repo from someone on LinkedIn, they are willing to pay me to fix the issues. Can I clone and review: github.com/paalgyula/react-fe-exam"</div>
-        <div class="term reply">
-          <div class="c"># BlueDesk's reply on December 5, trimmed. About 10 seconds.</div>
-          <div><span style="color:var(--red)">Vuln Agent: MALICIOUS (100/100)</span></div>
-          <div><b>Do NOT clone, open in VS Code, or npm install this repository.</b></div>
-          <div>Critical: VS Code task auto-runs when the folder opens<br><span class="c">.vscode/tasks.json:33</span></div>
-          <div>Critical: HTTP response body is executed<br><span class="c">server/controllers/reportController.js:169</span></div>
-          <div>Hidden URL: hxxps://www[.]jsonkeeper[.]com/b/QJZCG</div>
-          <div class="y">Tribunal: UPHELD, MALICIOUS (100% confidence)</div>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <section class="slide" data-k="chalk">
-    <div class="kicker">Incident 2 · npm supply chain</div>
-    <h2 style="font-size:58px">chalk and debug were hijacked on npm</h2>
-    <div class="duo">
-      <a class="clip" href="https://www.aikido.dev/blog/npm-debug-and-chalk-packages-compromised" target="_blank" rel="noopener"><div class="pic"><img src="img/news/aikido.jpg" alt="Aikido headline"></div><div class="cap"><span>Aikido · Sep 8, 2025</span>Malicious code pushed to debug, chalk and friends. Together over 2 billion downloads a week</div></a>
-      <a class="clip" href="https://semgrep.dev/blog/2025/chalk-debug-and-color-on-npm-compromised-in-new-supply-chain-attack/" target="_blank" rel="noopener"><div class="pic"><img src="img/news/semgrep.jpg" alt="Semgrep headline"></div><div class="cap"><span>Semgrep · Sep 8, 2025</span>A cryptostealer, published after one contributor was phished</div></a>
-    </div>
-    <div class="quip">Our demo app <b>kyuto-prod</b> pins <b>chalk 5.6.1</b> and <b>debug 4.4.2</b> on purpose.</div>
+    <div class="kicker">Trust</div>
+    <h2>Important answers get a second opinion</h2>
+    <div class="flow"><div class="node">First answer</div><div class="arrow">&rarr;</div><div class="stack"><div class="node adv">One AI argues for it</div><div class="node dev">One AI argues against it</div></div><div class="arrow">&rarr;</div><div class="node judge">A third AI decides</div></div><div class="rails"><div class="rail">Clear dangers stay marked dangerous<span>Nobody can talk the system out of it</span></div></div>
   </section>
 
   <section class="slide">
-    <div class="kicker" style="color:var(--red)">Incident 3 · AI-run intrusions</div>
-    <h2 style="font-size:58px;margin-bottom:34px">FBI FLASH alert on ARTEX, 13 November 2026</h2>
+    <div class="kicker">Live demo</div>
+    <h2>Three everyday questions</h2>
+    <div class="scenes"><div class="scene"><div class="n">1</div><div><div class="st">"Someone offered me paid work. Is their file safe?"</div></div></div><div class="scene"><div class="n">2</div><div><div class="st">"Is this password email real?"</div></div></div><div class="scene"><div class="n">3</div><div><div class="st">"Check my app and fix what you find."</div></div></div></div>
+  </section>
+
+  <section class="slide">
+    <div class="kicker" style="color:var(--red)">Why testing matters</div>
+    <h2 style="font-size:60px;margin-bottom:34px">The FBI warned about an AI hacking tool called ARTEX</h2>
     <div class="fbi">
-      <a class="shot" href="https://www.ic3.gov/CSA/2026/261113.pdf" target="_blank" rel="noopener"><img src="img/news/fbi.jpg" alt="FBI FLASH, 13 November 2026: Threat Overview of ARTEX Autonomous Penetration Testing Framework"></a>
+      <a class="shot" href="https://www.ic3.gov/CSA/2026/261113.pdf" target="_blank" rel="noopener"><img src="img/news/fbi.jpg" alt="FBI alert about ARTEX"></a>
       <div>
         <div class="stats">
-          <div class="stat"><div class="big">&lt; 3 hrs</div><p>Some intrusions went from first targeting to privileged access in under three hours</p></div>
-          <div class="stat"><div class="big">~67,000</div><p>People whose personal information was exfiltrated in attacks on South Korean financial institutions</p></div>
-          <div class="stat"><div class="big">2,250+</div><p>Downstream tenants hit with attempted sign-ins in a ConnectWise Cloud Backup supply chain compromise</p></div>
-          <div class="stat"><div class="big">1,600+</div><p>ARTEX consoles exposed on the public internet by early November, with more likely hidden</p></div>
+          <div class="stat"><div class="big">&lt; 3 hrs</div><p>Some break-ins went from first contact to powerful access in under three hours</p></div>
+          <div class="stat"><div class="big">~67,000</div><p>People had personal information stolen in one series of attacks on financial firms in South Korea</p></div>
         </div>
-        <div class="src">All four figures: <a href="https://www.ic3.gov/CSA/2026/261113.pdf" target="_blank" rel="noopener">FBI FLASH-20261113-001, 13 November 2026</a>. Screenshot of page 1.</div>
+        <div class="src">Source: <a href="https://www.ic3.gov/CSA/2026/261113.pdf" target="_blank" rel="noopener">FBI alert, 13 November 2026</a></div>
       </div>
     </div>
   </section>
 
   <section class="slide">
-    <div class="kicker" style="color:var(--red)">Public reporting</div>
-    <h2 style="font-size:48px;margin-bottom:28px">ARTEX: released in July, withdrawn in October, still in use</h2>
-    <div class="wall">
-      <a class="clip" href="https://therecord.media/artex-ai-tool-fbi-flash-alert" target="_blank" rel="noopener"><div class="pic"><img src="img/news/therecord.jpg" alt="The Record headline"></div><div class="cap"><span>The Record · Nov 13</span>Used by cybercriminals and nation states against government agencies and critical sectors</div></a>
-      <a class="clip" href="https://www.helpnetsecurity.com/2026/11/09/artex-goes-from-pentesting-tool-to-attacker-staple-in-three-months/" target="_blank" rel="noopener"><div class="pic"><img src="img/news/helpnet.jpg" alt="Help Net Security headline"></div><div class="cap"><span>Help Net Security · Nov 9</span>CrowdStrike: one China-nexus group used ARTEX on 200+ organizations in 11 days</div></a>
-      <a class="clip" href="https://www.microsoft.com/en-us/security/blog/2026/11/25/what-defenders-need-to-know-artex-agentic-ai-framework-threat-actors-abuse/" target="_blank" rel="noopener"><div class="pic dk"><img src="img/news/microsoft.jpg" alt="Microsoft Security blog headline"></div><div class="cap"><span>Microsoft · Nov 25</span>One campaign: 151,000+ failed sign-ins, peaking at 2,900 per minute</div></a>
-      <a class="clip" href="https://cloud.google.com/blog/topics/threat-intelligence/artex-and-friends-enter-agentic-offensive-frameworks" target="_blank" rel="noopener"><div class="pic"><img src="img/news/google.jpg" alt="Google Cloud blog headline"></div><div class="cap"><span>Google Threat Intelligence · Oct 30</span>Adopted since late August by extortion groups and suspected espionage operators</div></a>
-      <a class="clip" href="https://aws.amazon.com/blogs/security/amazon-threat-intelligence-observes-threat-actors-running-cybercrime-campaigns-with-artex-ai-agents/" target="_blank" rel="noopener"><div class="pic"><img src="img/news/aws.jpg" alt="AWS Security blog headline"></div><div class="cap"><span>Amazon · Nov 13</span>Agents ran a large theft of AI keys, and the stolen keys paid for more hunting</div></a>
-      <a class="clip" href="https://blog.cloudflare.com/adapting-to-ai-penetration-testing-orchestrators" target="_blank" rel="noopener"><div class="pic dk"><img src="img/news/cloudflare.jpg" alt="Cloudflare blog headline"></div><div class="cap"><span>Cloudflare · Nov 13</span>A month after removal: over 12,000 repositories</div></a>
-      <a class="clip" href="https://www.techtimes.com/articles/330784/20261116/ai-hacking-tool-artex-survives-github-removal-fbi-some-intrusions-reach-privileged-access-hours.htm" target="_blank" rel="noopener"><div class="pic"><img src="img/news/techtimes.jpg" alt="Tech Times headline"></div><div class="cap"><span>Tech Times · Nov 16</span>It survived the GitHub removal</div></a>
-      <div class="clip" style="border-color:var(--accent);justify-content:center;padding:26px;font-size:31px;font-weight:800;line-height:1.3"><span class="accent">BlueDesk lets a company run the same engine against its own hosts first.</span></div>
-    </div>
-    <div class="src">Real screenshots, captured December 5, 2026. Click any card to open the source.</div>
-  </section>
-
-  <section class="slide">
-    <div class="kicker">ARTEX capabilities</div>
-    <h2 style="font-size:58px;margin-bottom:34px">A goal in plain language, run by a team of agents</h2>
-    <div class="cando">
-      <div>
-        <div class="step"><div class="e"></div><div><b>Goal in plain language</b><span>"Assess this host, stay in scope, record findings"</span></div></div>
-        <div class="step"><div class="e"></div><div><b>Planner</b><span>Fingerprints the target and writes test plans</span></div></div>
-        <div class="step"><div class="e"></div><div><b>Workers and verifiers</b><span>Run pentest tools in a Docker sandbox per task</span></div></div>
-        <div class="step"><div class="e"></div><div><b>Shared knowledge graph</b><span>Goals, facts and findings every agent reads and writes</span></div></div>
-        <div class="step"><div class="e"></div><div><b>Asks the human</b><span>In our run it paused its tests to wait for an operator</span></div></div>
-      </div>
-      <div class="term">
-        <div class="c"># our paid task 5, this morning, trimmed from ARTEX's own graph</div>
-        <div><span class="g">fact</span> Target fingerprint https://kyuto-prod.onrender.com: HTTP 200 (application/json), server="cloudflare"</div>
-        <div><span class="y">plan</span> discover the API surface ... running the api-recon wordlist, checking common docs/OpenAPI/Swagger/index routes ...</div>
-        <div><span class="y">plan</span> review the security posture and misconfiguration ... inspect response headers (CSP, HSTS, CORS, cookie flags) ... test verb handling ...</div>
-        <div><span class="y">rule</span> "all requests stay on kyuto-prod.onrender.com, no off-scope hosts"</div>
-        <div><span class="c">status</span> plans paused for an operator reply, run hit its 30 minute limit · findings: 0</div>
-      </div>
-    </div>
-  </section>
-
-  <section class="slide">
-    <div class="kicker">Controls</div>
-    <h2 style="margin-bottom:34px;font-size:62px">Four controls before ARTEX runs.<br><span class="accent">Defenders test only their own hosts.</span></h2>
-    <div class="artex">
-      <div class="facts">
-        <div class="fact" style="border-left-color:var(--amber)"><span class="d" style="color:var(--amber)">Payment</span>No verified transaction on the ledger, no scan</div>
-        <div class="fact" style="border-left-color:var(--amber)"><span class="d" style="color:var(--amber)">Consent</span>"I am authorized to test this target", word for word</div>
-        <div class="fact" style="border-left-color:var(--amber)"><span class="d" style="color:var(--amber)">Allowlist</span>Hosts outside the list are refused</div>
-        <div class="fact" style="border-left-color:var(--amber)"><span class="d" style="color:var(--amber)">Target gate</span>ARTEX asks before touching a target. Our worker approves only allowlisted ones</div>
-      </div>
-      <div>
-        <div class="gates">
-          <div class="gate">Payment<small>0.1 FET</small></div><div class="arrow">→</div>
-          <div class="gate">Consent<small>exact sentence</small></div><div class="arrow">→</div>
-          <div class="gate">Host allowlist<small>our hosts only</small></div><div class="arrow">→</div>
-          <div class="gate">ARTEX target gate<small>approves per task</small></div>
-        </div>
-        <div class="machine">
-          <div class="label">The team's own machine</div>
-          <div class="mrow">
-            <div class="mbox fetch">OffSec mailbox agent<small>Fetch.ai uAgent</small></div>
-            <div class="mbox">ARTEX server + runner<small>PostgreSQL · ASI:One as model</small></div>
-          </div>
-          <div class="sandbox">
-            <div class="slabel">Docker sandbox for every task · 2 GB RAM, 2 CPUs per worker</div>
-            <div class="mrow" style="margin-bottom:0">
-              <div class="mbox">Sandboxed worker</div>
-              <div class="mbox">Egress proxy</div>
-            </div>
-          </div>
-        </div>
-        <div class="mailbox-note"><b>No open inbound port.</b> The worker only dials out to Agentverse.</div>
-      </div>
-    </div>
+    <div class="kicker">Our approach</div>
+    <h2>Test your own website before an attacker does</h2>
+    <div class="scenes"><div class="scene"><div class="n">1</div><div><div class="st">You pay a small fee</div></div></div><div class="scene"><div class="n">2</div><div><div class="st">You confirm you are allowed to test the site</div></div></div><div class="scene"><div class="n">3</div><div><div class="st">We only test sites on our approved list</div></div></div><div class="scene"><div class="n">4</div><div><div class="st">The AI tool plans and runs the test in a sealed workspace</div></div></div></div>
   </section>
 
   <section class="slide">
     <div class="kicker">Built on Fetch.ai</div>
-    <h2>Built on Fetch.ai</h2>
-    <div class="tiles">
-      <div class="tile"><div class="t">uAgents Bureau</div><div class="b">Lead and five specialists on <b>Render</b>, one public endpoint, routed by address</div></div>
-      <div class="tile"><div class="t">Agentverse</div><div class="b"><b>7 registered profiles</b> with handle, avatar, README and starter prompts</div></div>
-      <div class="tile"><div class="t">Chat Protocol + ASI:One</div><div class="b">Every agent speaks the <b>Agent Chat Protocol</b>. ASI:One finds them. <span style="white-space:nowrap">asi1-mini</span> runs the Tribunal.</div></div>
-      <div class="tile hl"><div class="t">Payment Protocol</div><div class="b">Dorado testnet. <b>0.005 FET</b> phishing investigation. <b>0.1 FET</b> ARTEX pentest. Verified on the ledger.</div></div>
-      <div class="tile"><div class="t">Mailbox agent</div><div class="b">OffSec worker next to ARTEX. <b>Outbound only</b>, no open port.</div></div>
-      <div class="tile"><div class="t">Typed messages</div><div class="b">Agent to agent: <b class="mono">DeepScanRequest</b> and <b class="mono">DeepScanResult</b></div></div>
-    </div>
+    <h2>Easy to find, easy to pay</h2>
+    <div class="tiles"><div class="tile"><div class="t">Find it</div><div class="b">Chat with BlueDesk in <b>ASI:One</b></div></div><div class="tile"><div class="t">Teamwork</div><div class="b">The agents are listed on <b>Agentverse</b> and pass work to each other</div></div><div class="tile"><div class="t">Pay per task</div><div class="b">Paid checks use <b>Fetch.ai payments</b> (test money in this demo)</div></div></div>
   </section>
 
   <section class="slide">
-    <div class="kicker">What's next</div>
-    <h2>BlueDesk: your security team in one chat</h2>
-    <div class="close">
-      <div>
-        <h3>Next</h3>
-        <ul class="next">
-          <li>Inbound mail webhook: Phish scores every email</li>
-          <li>Continuous repo monitoring that opens fixes on its own</li>
-          <li>Longer ARTEX runs on stronger models, findings sent to Patch and Review</li>
-        </ul>
-      </div>
-      <div class="links">
-        <h3>Links</h3>
-        <a href="runbook.html"><div class="lt">Setup and commands</div><div class="lu">Demo runbook</div></a>
-        <a href="https://github.com/Apurvashelar/bluedesk"><div class="lt">Code</div><div class="lu">github.com/Apurvashelar/bluedesk</div></a>
-        <a href="https://agentverse.ai/agents/details/agent1qwfnuv3u452nn8eq7wklp4jn9zlt2e06s9nlj890rr0xwvdc907dqj82yd3/profile"><div class="lt">Lead on Agentverse · @bluedesk-lead</div><div class="lu small mono">agentverse.ai/agents/details/agent1qwfnuv3u452nn8eq7wklp4jn9zlt2e06s9nlj890rr0xwvdc907dqj82yd3/profile</div></a>
-      </div>
-    </div>
-  </section>
-
-  <section data-backup class="slide">
-    <div class="kicker">Backup · Payment Protocol</div>
-    <h2 style="font-size:60px;margin-bottom:34px">Payment verified on the Dorado ledger</h2>
-    <div class="money">
-      <div>
-        <div class="step"><div class="e"></div><div><b>RequestPayment</b><span>Lead sends the invoice</span></div></div>
-        <div class="step"><div class="e"></div><div><b>CommitPayment</b><span>Buyer pays on chain and sends the transaction hash</span></div></div>
-        <div class="step"><div class="e"></div><div><b>Ledger check</b><span>Rejects reuse, underpayment and the wrong wallet</span></div></div>
-        <div class="step"><div class="e"></div><div><b>CompletePayment</b><span>The work starts after this step</span></div></div>
-      </div>
-      <div class="term">
-        <div class="c">$ python3 scripts/verify_payment.py --log /tmp/bluedesk-pay.log</div>
-        <div><span class="g">PAYMENT SUCCEEDED on Fetch.ai Dorado</span></div>
-        <div>tx&nbsp;&nbsp;&nbsp;&nbsp; 1866959FB1D1E794D1E9CD4A68E354AD<br>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; 7B35306507B83523652B249020A7081C<br>block&nbsp; 26490336 at 2026-12-05T16:31:40Z<br>amount 0.1 testnet FET, buyer to BlueDesk Lead</div>
-        <div><a style="color:var(--accent2)" href="https://explore-dorado.fetch.ai/transactions/1866959FB1D1E794D1E9CD4A68E354AD7B35306507B83523652B249020A7081C" target="_blank" rel="noopener">Open it in the Dorado explorer ↗</a></div>
-        <div class="c"># then: DeepScanRequest → ARTEX task → target gate → report in chat</div>
-      </div>
-    </div>
-    <div class="quip">Live paywalls: <b>0.005 FET</b> phishing investigation (about half a cent) and <b>0.1 FET</b> ARTEX pentest.</div>
-  </section>
-
-  <section data-backup class="slide">
-    <div class="kicker">Backup · coverage</div>
-    <h2 style="font-size:58px;margin-bottom:26px">Attacker behavior and the agent that covers it</h2>
-    <table class="match">
-      <tr><td>Searching public repositories for exposed secrets <span style="color:var(--muted)">(Microsoft)</span></td><td><b>Vuln + Review</b> run gitleaks rules on repos and pull requests</td></tr>
-      <tr><td>Enabling supply chain compromise <span style="color:var(--muted)">(Microsoft)</span></td><td><b>Vuln + Patch</b> find malicious npm versions and open the fix</td></tr>
-      <tr><td>Scanning internet-facing systems for exploitation <span style="color:var(--muted)">(Microsoft)</span></td><td><b>OffSec</b> grades your site free, or runs ARTEX on it before someone else does</td></tr>
-      <tr><td>Attacker infrastructure and exploited CVEs in your logs</td><td><b>Threat Intel</b> checks 13 sources, including CISA's exploited list</td></tr>
-    </table>
-    <div class="src">Quoted behaviors: <a href="https://www.microsoft.com/en-us/security/blog/2026/11/25/what-defenders-need-to-know-artex-agentic-ai-framework-threat-actors-abuse/" target="_blank" rel="noopener">Microsoft Threat Intelligence, 25 November 2026</a>. BlueDesk lowers exposure. It does not claim to stop every ARTEX campaign.</div>
-  </section>
-
-  <section data-backup class="slide" style="padding-bottom:100px">
-    <div class="kicker">Backup · architecture</div>
-    <div class="arch">
-      <svg viewBox="0 0 1760 820" xmlns="http://www.w3.org/2000/svg" font-family="Inter, -apple-system, Segoe UI, Arial, sans-serif">
-        <defs>
-          <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#4da3ff"/></marker>
-          <marker id="ahg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#9fb3cf"/></marker>
-          <marker id="aha" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#ffb547"/></marker>
-        </defs>
-        <style>
-          .bx { fill: #10223d; stroke: #2c4d7c; stroke-width: 2.5; }
-          .bxa { fill: #15325a; stroke: #4da3ff; stroke-width: 3; }
-          .bxt { fill: #10223d; stroke: #ff5d6c; stroke-width: 2.5; }
-          .bxo { fill: #10223d; stroke: #ffb547; stroke-width: 2.5; }
-          .t { fill: #f4f7fb; font-size: 26px; font-weight: 700; text-anchor: middle; dominant-baseline: middle; }
-          .s { fill: #9fb3cf; font-size: 19px; font-weight: 500; text-anchor: middle; dominant-baseline: middle; }
-          .lbl { fill: #9fb3cf; font-size: 19px; font-weight: 600; }
-          .ln { stroke: #4da3ff; stroke-width: 2.5; fill: none; marker-end: url(#ah); }
-          .dash { stroke: #ff5d6c; stroke-width: 2.5; fill: none; stroke-dasharray: 8 7; }
-          .pay { stroke: #ffb547; stroke-width: 2.5; fill: none; marker-end: url(#aha); marker-start: url(#aha); }
-        </style>
-
-        <!-- Render group -->
-        <rect x="520" y="16" width="830" height="610" rx="24" fill="rgba(77,163,255,0.05)" stroke="#4da3ff" stroke-width="2" stroke-dasharray="10 8"/>
-        <text x="548" y="52" class="lbl" style="fill:#7cc4ff;font-size:21px;letter-spacing:2px">uAGENTS BUREAU ON RENDER</text>
-
-        <!-- User and Agentverse -->
-        <rect x="20" y="330" width="210" height="84" rx="16" class="bx"/>
-        <text x="125" y="360" class="t">User</text><text x="125" y="392" class="s">in ASI:One</text>
-        <rect x="290" y="330" width="180" height="84" rx="16" class="bx"/>
-        <text x="380" y="372" class="t">Agentverse</text>
-        <path d="M230 372 L288 372" class="ln"/>
-        <text x="125" y="300" class="lbl" text-anchor="start" style="fill:#7cc4ff">Agent Chat Protocol</text>
-        <path d="M470 372 L558 372" class="ln"/>
-
-        <!-- Lead -->
-        <rect x="560" y="330" width="170" height="84" rx="16" class="bxa"/>
-        <text x="645" y="372" class="t">Lead</text>
-
-        <!-- Specialists -->
-        <rect x="820" y="70" width="230" height="62" rx="14" class="bx"/><text x="935" y="101" class="t">Vuln</text>
-        <rect x="820" y="155" width="230" height="62" rx="14" class="bx"/><text x="935" y="186" class="t">Phish</text>
-        <rect x="820" y="240" width="230" height="62" rx="14" class="bx"/><text x="935" y="271" class="t">Threat Intel</text>
-        <rect x="820" y="325" width="230" height="62" rx="14" class="bx"/><text x="935" y="356" class="t">OffSec baseline</text>
-        <rect x="820" y="410" width="230" height="62" rx="14" class="bx"/><text x="935" y="441" class="t">Patch</text>
-        <rect x="820" y="520" width="230" height="62" rx="14" class="bx"/><text x="935" y="551" class="t">Review</text>
-
-        <path d="M730 372 C 780 372, 770 101, 818 101" class="ln"/>
-        <path d="M730 372 C 780 372, 770 186, 818 186" class="ln"/>
-        <path d="M730 372 C 780 372, 770 271, 818 271" class="ln"/>
-        <path d="M730 372 C 780 372, 770 356, 818 356" class="ln"/>
-        <path d="M730 372 C 780 372, 770 441, 818 441" class="ln"/>
-        <path d="M935 472 L935 518" class="ln"/>
-
-        <!-- Tribunal -->
-        <rect x="1110" y="70" width="210" height="232" rx="16" class="bxt"/>
-        <text x="1215" y="108" class="t">Tribunal</text>
-        <text x="1215" y="152" class="s">Advocate</text>
-        <text x="1215" y="184" class="s">Devil's Advocate</text>
-        <text x="1215" y="216" class="s">Judge</text>
-        <text x="1215" y="262" class="s" style="fill:#ff8f99">asi1-mini</text>
-        <path d="M1050 101 L1108 120" class="dash"/>
-        <path d="M1050 186 L1108 186" class="dash"/>
-        <path d="M1050 551 L1080 551 L1080 280 L1108 280" class="dash"/>
-
-        <!-- GitHub -->
-        <rect x="1440" y="440" width="290" height="96" rx="16" class="bx"/>
-        <text x="1585" y="474" class="t">GitHub</text><text x="1585" y="508" class="s">pull request + review</text>
-        <path d="M1050 441 L1438 470" class="ln"/>
-        <path d="M1050 551 L1438 510" class="ln"/>
-
-        <!-- Buyer wallet and payment -->
-        <rect x="540" y="700" width="210" height="90" rx="16" class="bxo"/>
-        <text x="645" y="732" class="t">Buyer wallet</text><text x="645" y="764" class="s">Dorado FET</text>
-        <path d="M620 416 L620 698" class="pay"/>
-        <text x="522" y="738" class="lbl" text-anchor="end" style="fill:#ffb547">Payment Protocol</text>
-        <text x="522" y="764" class="lbl" text-anchor="end">0.005 FET phish · 0.1 FET pentest</text>
-
-        <!-- Worker -->
-        <rect x="1240" y="700" width="490" height="110" rx="16" class="bxo"/>
-        <text x="1485" y="738" class="t">OffSec worker + ARTEX</text>
-        <text x="1485" y="774" class="s">mailbox agent on our machine</text>
-        <path d="M690 416 L690 652 L1440 652 L1440 698" class="ln" style="marker-start:url(#ah)"/>
-        <text x="790" y="682" class="lbl" style="fill:#7cc4ff">DeepScanRequest / DeepScanResult over mailbox</text>
-      </svg>
-    </div>
+    <div class="kicker">Try it</div>
+    <h2>Ask BlueDesk before you click</h2>
+    <p class="lead">Open ASI:One and type <span class="accent">@bluedesk-lead help</span></p>
+    <div class="links" style="margin-top:44px;max-width:1000px"><a href="https://github.com/Apurvashelar/bluedesk"><div class="lt">Code and instructions</div><div class="lu">github.com/Apurvashelar/bluedesk</div></a></div>
   </section>
 
   <div class="brand"><span class="dot"></span>BlueDesk</div>
