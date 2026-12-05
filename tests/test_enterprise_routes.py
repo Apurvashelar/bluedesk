@@ -1,0 +1,115 @@
+"""Lead routing for the enterprise demo: pricing, pasted email, paid phish, full audit, report inbox."""
+
+import email
+import os
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+os.environ.setdefault("BLUEDESK_OFFLINE", "1")
+
+from bluedesk import orchestrator  # noqa: E402
+from bluedesk.lead import Session, handle_text  # noqa: E402
+from bluedesk.phish import _analysis_input, _within_daily_limit, _daily  # noqa: E402
+
+FIXTURES = Path(__file__).parent / "fixtures" / "phish"
+
+
+class RouteTest(unittest.TestCase):
+    def test_pricing_lists_every_agent(self):
+        text, done = handle_text(Session(), "pricing")
+        self.assertTrue(done)
+        for name in ("Phish Agent", "OffSec Agent", "Threat Intel Agent", "Vuln Agent", "Patch Agent", "Review Agent"):
+            self.assertIn(name, text)
+        self.assertIn("0.005 FET", text)
+
+    def test_pasted_email_goes_to_phish_engine(self):
+        raw = (FIXTURES / "m365_credential_harvest.eml").read_text()
+        text, done = handle_text(Session(), raw)
+        self.assertTrue(done)
+        self.assertIn("Phish Agent: MALICIOUS", text)
+        self.assertIn("phish scan", text)
+
+    def test_phish_scan_sample_queues_payment(self):
+        session = Session()
+        text, done = handle_text(session, "phish scan sample")
+        self.assertFalse(done)
+        self.assertEqual(session.phish_action, "request_payment")
+        self.assertIn("micros0ft", session.pending_phish)
+        self.assertIn("0.005", text)
+
+    def test_other_command_clears_pending_phish(self):
+        session = Session()
+        handle_text(session, "phish scan sample")
+        handle_text(session, "ping")
+        self.assertEqual(session.phish_action, "")
+
+    def test_full_audit_records_target_and_consent(self):
+        session = Session()
+        text, done = handle_text(session, "full audit Apurvashelar/kyuto-prod I am authorized to test this target")
+        self.assertFalse(done)
+        self.assertEqual(session.audit_target, "Apurvashelar/kyuto-prod")
+        self.assertTrue(session.audit_consent)
+        self.assertIn("Pipeline", text)
+
+    def test_full_audit_without_consent(self):
+        target, consent = orchestrator.audit_target("audit github.com/a/b")
+        self.assertEqual((target, consent), ("github.com/a/b", False))
+
+
+class AuditPipelineTest(unittest.TestCase):
+    def test_every_agent_reports_and_failures_do_not_stop_the_audit(self):
+        report = SimpleNamespace(
+            verdict="MALICIOUS",
+            score=90,
+            packages=[{"name": "debug", "exact_version": "4.4.2", "advisories": ["MAL-2025-46974"], "fix": "4.4.1"}],
+        )
+        with mock.patch("bluedesk.skills.repo_scan.scan_repo", return_value=report), mock.patch(
+            "bluedesk.skills.repo_scan.format_repo_report", return_value="Vuln Agent: MALICIOUS"
+        ), mock.patch("bluedesk.skills.intel_sources.enrich_one", side_effect=RuntimeError("boom")), mock.patch(
+            "bluedesk.offsec.OffSec.assess", return_value="OffSec Agent: grade D (9 findings)"
+        ), mock.patch(
+            "bluedesk.patch.Patch.open_remediation_pr",
+            return_value=SimpleNamespace(ok=True, url="https://github.com/x/pull/1", number=1, message="Patch Agent: https://github.com/x/pull/1"),
+        ), mock.patch("bluedesk.review.Review.review_pr", return_value="Review Agent: APPROVE"):
+            messages = list(orchestrator.run_audit("Apurvashelar/kyuto-prod", consent=True))
+        self.assertEqual(len(messages), 6)
+        self.assertTrue(messages[0].startswith("Vuln Agent"))
+        self.assertIn("step failed", messages[1])
+        self.assertIn("grade D", messages[2])
+        self.assertIn("pull/1", messages[3])
+        self.assertIn("APPROVE", messages[4])
+        self.assertIn("full audit complete", messages[5])
+        self.assertIn("kyuto-prod.onrender.com grade D", messages[5])
+
+    def test_no_consent_means_offsec_touches_nothing(self):
+        state = orchestrator.AuditState(target="x", consent=False, owner="apurvashelar", repo="kyuto-prod")
+        with mock.patch("bluedesk.offsec.OffSec.assess") as assess:
+            text = orchestrator._step_offsec(state)
+        assess.assert_not_called()
+        self.assertIn("consent phrase was missing", text)
+
+
+class ReportInboxTest(unittest.TestCase):
+    def test_inline_forward_triages_the_original(self):
+        inner = (FIXTURES / "m365_credential_harvest.eml").read_text()
+        outer = email.message_from_string(
+            "From: Jordan <jordan@acme.example>\nTo: desk@example.com\nSubject: Fwd: password\n\n"
+            "Is this real?\n\n---------- Forwarded message ---------\n" + inner
+        )
+        picked = _analysis_input(outer, outer.as_bytes())
+        self.assertIsInstance(picked, str)
+        self.assertIn("micros0ft", picked)
+        self.assertNotIn("Is this real?", picked)
+
+    def test_daily_limit(self):
+        _daily.clear()
+        with mock.patch.dict(os.environ, {"MAILBOX_DAILY_LIMIT": "2"}):
+            self.assertTrue(_within_daily_limit("a@x.example"))
+            self.assertTrue(_within_daily_limit("a@x.example"))
+            self.assertFalse(_within_daily_limit("a@x.example"))
+
+
+if __name__ == "__main__":
+    unittest.main()

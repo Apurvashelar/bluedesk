@@ -315,6 +315,8 @@ def _route_enterprise(session: Session, raw: str, lowered: str) -> tuple[str, bo
     """New multi-agent routes. None means fall through to the original commands."""
     from bluedesk.orchestrator import audit_intro, audit_target
 
+    if lowered in {"pricing", "price", "prices", "plans", "plan"}:
+        return PRICING, True
     if lowered.startswith("full audit") or lowered.startswith("audit "):
         target, consent = audit_target(raw)
         if not target:
@@ -348,6 +350,18 @@ def _route_enterprise(session: Session, raw: str, lowered: str) -> tuple[str, bo
         return _phish.analyze(raw) + _PHISH_UPSELL, True
     return None
 
+
+PRICING = (
+    "Lead Agent: BlueDesk pricing. Every agent is a priced service on Agentverse (Dorado testnet FET, Payment Protocol).\n"
+    "- Phish Agent: verdict free | deep investigation with threat-intel enrichment 0.005 FET per email (about half a cent). "
+    "Report inbox: forward suspicious mail, first 5 a day free. [paywall live]\n"
+    "- OffSec Agent: passive web baseline free | ARTEX autonomous pentest 0.1 FET per allowlisted host. [paywall live]\n"
+    "- Threat Intel Agent: single lookup free | bulk enrichment 0.001 FET per indicator.\n"
+    "- Vuln Agent: public repo scan free | private repo + continuous monitoring 0.02 FET per scan.\n"
+    "- Patch Agent + Review Agent: remediation PR with independent review 0.01 FET per PR.\n"
+    "- Lead Agent: full audit orchestration free in this demo.\n"
+    "Only the two [paywall live] services charge today; the rest are free for judges."
+)
 
 _PHISH_UPSELL = "\nFull investigation with VirusTotal / urlscan.io / abuse.ch enrichment: 'phish scan <email>' (0.005 testnet FET)."
 
@@ -589,6 +603,19 @@ def main() -> None:
                 ctx.logger.info(f"Registered {AGENTVERSE_NAME} on Agentverse at {agent_endpoint()}")
         except Exception as exc:  # registration must never stop the agent
             ctx.logger.error(f"Agentverse registration failed: {exc}")
+
+    if os.environ.get("GMAIL_ADDRESS") and os.environ.get("GMAIL_APP_PASSWORD"):
+
+        @agent.on_interval(period=float(os.environ.get("MAILBOX_POLL_SECONDS", "60") or 60))
+        async def _report_inbox(ctx: Context):
+            import asyncio
+
+            try:
+                replies = await asyncio.to_thread(_phish.poll_once, _intel_enrich())
+                if replies:
+                    ctx.logger.info(f"Phish Agent answered {len(replies)} reported email(s)")
+            except Exception as exc:  # the inbox must never stop the agent
+                ctx.logger.error(f"Phish inbox poll failed: {type(exc).__name__}")
 
     agent.run()
 

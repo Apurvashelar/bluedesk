@@ -11,6 +11,7 @@ import imaplib
 import os
 import smtplib
 from email.message import EmailMessage
+from email.utils import parseaddr
 from typing import Callable
 
 from bluedesk.logic import EmailVerdict, UrlVerdict, check_email, check_links
@@ -53,7 +54,17 @@ class Phish:
         """Full triage of a raw .eml, headers+body, HTML, text, or URL. Never raises."""
         return format_report(analyze_email(raw, enrich=enrich), detail)
 
-    def poll_once(self) -> list[str]:
+    def poll_once(
+        self,
+        enrich: Callable[[list[str]], list[str]] | None = None,
+        max_messages: int = 5,
+    ) -> list[str]:
+        """Report-phishing inbox: read UNSEEN mail, triage it, and email the verdict back.
+
+        Accepts a forward as an attachment (message/rfc822), an inline forward
+        ("---------- Forwarded message ----------"), or a phish that landed directly.
+        Never answers its own mail, and caps each reporter at MAILBOX_DAILY_LIMIT per day.
+        """
         user = os.environ.get("GMAIL_ADDRESS", "").strip()
         password = os.environ.get("GMAIL_APP_PASSWORD", "").strip()
         if not user or not password:
@@ -67,18 +78,73 @@ class Phish:
         try:
             imap.select("INBOX")
             _typ, data = imap.search(None, "UNSEEN")
-            for mid in (data[0] or b"").split()[:5]:
+            for mid in (data[0] or b"").split()[:max_messages]:
                 _typ, msgdata = imap.fetch(mid, "(RFC822)")
                 raw = msgdata[0][1]
                 message = email.message_from_bytes(raw)
-                result = analyze_email(raw)
-                reply = format_report(result)
-                _smtp_reply(user, password, _reply_target(message, result.verdict, user), reply)
                 imap.store(mid, "+FLAGS", "\\Seen")
+                reporter = parseaddr(message.get("From") or "")[1].lower()
+                if not reporter or reporter == user.lower() or "mailer-daemon" in reporter:
+                    continue
+                if not _within_daily_limit(reporter):
+                    continue
+                result = analyze_email(_analysis_input(message, raw), enrich=enrich)
+                reply = format_report(result) + MAILBOX_FOOTER
+                subject = f"[{result.verdict.upper()} {result.score}/100] " + (result.subject or message.get("Subject") or "your report")[:120]
+                _smtp_reply(user, password, _reply_target(message, result.verdict, user), reply, subject)
                 replies.append(reply)
         finally:
             imap.logout()
         return replies
+
+
+MAILBOX_FOOTER = (
+    "\n\n-- BlueDesk Phish Agent (Fetch.ai Agentverse). Forward any suspicious email to this address "
+    "for a verdict. First 5 per day are free; deeper investigations are 0.005 testnet FET each via the BlueDesk Lead agent."
+)
+_INLINE_FORWARD_MARKERS = (
+    "---------- forwarded message ---------",
+    "-----original message-----",
+    "begin forwarded message:",
+)
+_daily: dict[str, tuple[str, int]] = {}
+
+
+def _within_daily_limit(reporter: str) -> bool:
+    from datetime import date
+
+    limit = int(os.environ.get("MAILBOX_DAILY_LIMIT", "20") or 20)
+    today = date.today().isoformat()
+    day, count = _daily.get(reporter, (today, 0))
+    if day != today:
+        count = 0
+    if count >= limit:
+        return False
+    _daily[reporter] = (today, count + 1)
+    return True
+
+
+def _analysis_input(message: email.message.Message, raw: bytes) -> bytes | str:
+    """Pick what to triage: the attached original, the inline-forwarded original, or the mail itself."""
+    if any(part.get_content_type() == "message/rfc822" for part in message.walk()):
+        return raw
+    text = _body_text(message)
+    lowered = text.lower()
+    for marker in _INLINE_FORWARD_MARKERS:
+        index = lowered.find(marker)
+        if index != -1:
+            inner = text[index + len(marker):].lstrip("- \r\n")
+            if inner.strip():
+                return inner
+    return raw
+
+
+def _body_text(message: email.message.Message) -> str:
+    for part in message.walk() if message.is_multipart() else [message]:
+        if part.get_content_type() in {"text/plain", "text/html"} and not part.is_multipart():
+            payload = part.get_payload(decode=True) or b""
+            return payload.decode(part.get_content_charset() or "utf-8", errors="replace")
+    return ""
 
 
 def format_verdict(verdict: UrlVerdict) -> str:
@@ -116,11 +182,11 @@ def _message_text(message: email.message.Message) -> str:
     return "\n".join(parts)
 
 
-def _smtp_reply(user: str, password: str, to_addr: str, body: str) -> None:
+def _smtp_reply(user: str, password: str, to_addr: str, body: str, subject: str = "Phish Agent email analysis") -> None:
     mail = EmailMessage()
     mail["From"] = user
     mail["To"] = to_addr
-    mail["Subject"] = "Phish Agent email analysis"
+    mail["Subject"] = subject
     mail.set_content(body)
     with smtplib.SMTP("smtp.gmail.com", 587, timeout=20) as smtp:
         smtp.starttls()
