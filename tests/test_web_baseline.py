@@ -368,7 +368,10 @@ class WiringTest(_NoNetwork):
             wb, "assess", return_value=fake
         ) as run:
             result = scan_target("kyuto.apurvashelar.me", "I am authorized to test this target")
-        run.assert_called_once_with("kyuto.apurvashelar.me")
+        run.assert_called_once()
+        self.assertEqual(run.call_args.args, ("kyuto.apurvashelar.me",))
+        self.assertLessEqual(run.call_args.kwargs["budget_s"], 15.0)
+        self.assertGreaterEqual(run.call_args.kwargs["budget_s"], 1.0)
         self.assertEqual(result.status, "completed")
         self.assertIn("grade B", result.summary)
         self.assertTrue(result.text.startswith("OffSec Agent: grade B (0 findings"))
@@ -384,7 +387,23 @@ class WiringTest(_NoNetwork):
         run.assert_not_called()
         self.assertEqual(result.findings[0].type, "owner-owned")
 
+    def test_offsec_assess_shares_the_rate_limit(self):
+        reset_scan_limits()
+        fake = BaselineReport("kyuto-prod.onrender.com", grade="A", score=95, tcp={443: True})
+        with mock.patch.object(offsec, "_assess", return_value=fake) as run:
+            first = offsec.OffSec().assess("kyuto-prod.onrender.com")
+            second = offsec.OffSec().assess("kyuto-prod.onrender.com")
+        self.assertTrue(first.startswith("OffSec Agent: grade A"))
+        self.assertIn("Rate limit", second)
+        self.assertEqual(run.call_count, 1)
+        with mock.patch.object(wb, "_tcp") as tcp, mock.patch.object(wb, "_http") as http:
+            third = scan_target("kyuto.apurvashelar.me", "I am authorized to test this target")
+        self.assertEqual(third.status, "refused")
+        tcp.assert_not_called()
+        http.assert_not_called()
+
     def test_offsec_assess_formats(self):
+        reset_scan_limits()
         fake = BaselineReport("kyuto-prod.onrender.com", grade="A", score=95, tcp={443: True})
         with mock.patch.object(offsec, "_assess", return_value=fake):
             self.assertTrue(offsec.OffSec().assess("kyuto-prod.onrender.com").startswith("OffSec Agent: grade A"))

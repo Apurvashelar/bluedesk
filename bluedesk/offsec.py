@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from bluedesk.logic import ScanReport, allowlisted_host, scan_target
+from bluedesk.logic import RATE_LIMIT_MESSAGE, ScanReport, allowlisted_host, scan_target, take_scan_slot
 from bluedesk.skills.web_baseline import assess as _assess
 from bluedesk.skills.web_baseline import format_baseline
 
@@ -33,6 +33,8 @@ class OffSec:
         """Passive web baseline for an allowlisted host. Lead must verify consent first."""
         if not allowlisted_host(host):
             return f"{self.name}: refused. {host or '(none)'} is not on the allowlist. No connection was opened."
+        if not take_scan_slot():
+            return f"{self.name}: refused. {RATE_LIMIT_MESSAGE}"
         try:
             return format_baseline(_assess(host))
         except Exception as exc:

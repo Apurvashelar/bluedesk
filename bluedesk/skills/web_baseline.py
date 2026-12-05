@@ -272,6 +272,7 @@ def _get_root(session: _Session, scheme: str) -> _Response | None:
 
 def _tls_info(host: str, timeout: float) -> dict[str, object]:
     """Handshake once with verification, like testssl.sh/sslyze basic checks."""
+    deadline = time.monotonic() + timeout
     info: dict[str, object] = {"verified": False}
     try:
         context = ssl.create_default_context()
@@ -285,6 +286,9 @@ def _tls_info(host: str, timeout: float) -> dict[str, object]:
         info["verify_message"] = str(getattr(exc, "verify_message", "") or exc)[:160]
     except Exception as exc:
         info["error"] = exc.__class__.__name__
+        return info
+    timeout = min(timeout, max(0.0, deadline - time.monotonic()))
+    if timeout < 0.3:
         return info
     try:  # unverified handshake only to describe the certificate that failed
         context = ssl.create_default_context()

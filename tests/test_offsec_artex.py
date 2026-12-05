@@ -335,7 +335,7 @@ class ArtexSummaryTest(unittest.TestCase):
         self.assertIn("- cors-wildcard", text)
         self.assertIn("- Wins over name (high)", text)
         self.assertNotIn("ignored", text)
-        self.assertNotIn("No findings yet", text)
+        self.assertNotIn("no findings yet", text)
 
     def test_zero_findings_while_running_is_not_called_clean(self):
         def urlopen(request, timeout=30):
@@ -345,7 +345,7 @@ class ArtexSummaryTest(unittest.TestCase):
 
         with mock.patch("bluedesk.logic.urllib.request.urlopen", side_effect=urlopen):
             _status, text = artex_findings_report("task-9")
-        self.assertIn("No findings yet; task still running; ask `scan status` later.", text)
+        self.assertIn("no findings yet; task still running; ask `scan status` later.", text)
 
     def test_status_line_is_live_and_never_raises(self):
         def urlopen(request, timeout=30):
@@ -362,7 +362,7 @@ class ArtexSummaryTest(unittest.TestCase):
             return _Body({"status": "planning"})
 
         with mock.patch("bluedesk.logic.urllib.request.urlopen", side_effect=empty):
-            self.assertIn("No findings yet; task still planning", artex_status_line("task-9"))
+            self.assertIn("no findings yet; task still planning", artex_status_line("task-9"))
         with mock.patch("bluedesk.logic.urllib.request.urlopen", side_effect=urllib.error.URLError("down")):
             self.assertIn("unavailable", artex_status_line("task-9"))
         with mock.patch("bluedesk.logic.urllib.request.urlopen", side_effect=RuntimeError("odd")):
@@ -611,7 +611,7 @@ class DeepScanTest(unittest.IsolatedAsyncioTestCase):
             await _poll_findings(ctx, "agent1lead", message, "task-9")
         text = ctx.sent[0][1].text
         self.assertIn("status running", text)
-        self.assertIn("No findings yet; task still running; ask `scan status` later.", text)
+        self.assertIn("no findings yet; task still running; ask `scan status` later.", text)
 
 
 if __name__ == "__main__":

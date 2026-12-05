@@ -369,18 +369,14 @@ def scan_target(
             (f"{host or target} is not on the allowlist. No connection was opened.",),
             summary="refused",
         )
-    moment = time.time() if now is None else now
-    recent = [stamp for stamp in _scan_times if moment - stamp < 60]
-    if len(recent) >= 3 or (recent and moment - recent[-1] < 30):
+    if not take_scan_slot(now):
         return ScanReport(
             host,
             "refused",
             _DISCLAIMER,
-            ("Rate limit. Wait before another authorized check.",),
+            (RATE_LIMIT_MESSAGE,),
             summary="refused",
         )
-    _scan_times.append(moment)
-    del _scan_times[:-3]
     if juice and host == juice and host != "scanme.nmap.org":
         notes = (baseline or _baseline)(host)
         finding = Finding(
@@ -400,6 +396,7 @@ def scan_target(
     if artex_inline_enabled():
         return _artex_scan_report(host)
     connect = probe or _connect
+    tcp_started = time.monotonic()
     scope = (
         "scanme.nmap.org permits port scans, not exploit testing."
         if host == "scanme.nmap.org"
@@ -407,7 +404,7 @@ def scan_target(
     )
     tcp = [connect(host, port) for port in _SCAN_PORTS]
     if probe is None and any(line.endswith(" connected") for line in tcp):
-        return _web_baseline_report(host, tcp)
+        return _web_baseline_report(host, tcp, max(1.0, 15.0 - (time.monotonic() - tcp_started)))
     evidence = [
         f"Allowlisted connectivity check of {host} on ports {list(_SCAN_PORTS)}.",
         f"nuclei and ZAP were not run. {scope}",
@@ -429,12 +426,26 @@ def scan_target(
     )
 
 
-def _web_baseline_report(host: str, tcp: list[str]) -> ScanReport:
+RATE_LIMIT_MESSAGE = "Rate limit. Wait before another authorized check."
+
+
+def take_scan_slot(now: float | None = None) -> bool:
+    """Shared free-scan rate limit: 3 per minute with a 30-second gap."""
+    moment = time.time() if now is None else now
+    recent = [stamp for stamp in _scan_times if moment - stamp < 60]
+    if len(recent) >= 3 or (recent and moment - recent[-1] < 30):
+        return False
+    _scan_times.append(moment)
+    del _scan_times[:-3]
+    return True
+
+
+def _web_baseline_report(host: str, tcp: list[str], budget_s: float = 15.0) -> ScanReport:
     """Passive ZAP baseline-style assessment after TCP 80/443 answered. Never raises."""
     from bluedesk.skills.web_baseline import assess, format_baseline
 
     try:
-        result = assess(host)
+        result = assess(host, budget_s=budget_s)
         text = format_baseline(result)
     except Exception as exc:  # assess never raises; this is belt and braces
         message = f"Passive baseline stopped ({exc.__class__.__name__})."
@@ -593,7 +604,7 @@ def artex_findings_report(task_id: str) -> tuple[str, str]:
         if artex_terminal(status):
             lines.append(f"No findings reported; task {status}. This is not proof the target is clean.")
         else:
-            lines.append(f"No findings yet; task still {status}; ask `scan status` later.")
+            lines.append(f"OffSec Agent: no findings yet; task still {status}; ask `scan status` later.")
     return status, "\n".join(lines)
 
 
@@ -615,7 +626,7 @@ def artex_status_line(task_id: str) -> str:
             "{total} findings (critical: {critical}, high: {high}, medium: {medium}, low: {low})."
         ).format(total=total, **counts)
         if total == 0 and not artex_terminal(status):
-            line += f" No findings yet; task still {status}; ask `scan status` later."
+            line += f" Note: no findings yet; task still {status}; ask `scan status` later."
         elif total:
             line += f" Say: scan findings {task_id}"
         return line
