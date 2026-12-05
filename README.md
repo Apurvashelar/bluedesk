@@ -27,15 +27,15 @@ Example chat: [ASI:One shared chat](https://asi1.ai/shared-chat/76e78184-e4d2-4c
 
 | Agent (Agentverse profile) | Handle |
 |---|---|
-| [Lead (front desk)](https://agentverse.ai/agents/details/agent1qwfnuv3u452nn8eq7wklp4jn9zlt2e06s9nlj890rr0xwvdc907dqj82yd3/profile) | `@bluedesk-lead` |
-| [Vuln (code checker)](https://agentverse.ai/agents/details/agent1qwvyduw8zgx62l98c02jkdtj2e4hhrdnn2t7enpjmmynq7q3cunesah76d5/profile) | `@bluedesk-vuln` |
-| [Phish (email checker)](https://agentverse.ai/agents/details/agent1qdqdh9w9v8ge3rhdccectwxs5kxezfharr26khsswack4na4qkp9jnvrh62/profile) | `@bluedesk-phish` |
-| [Threat Intel (link checker)](https://agentverse.ai/agents/details/agent1qgksfppv3hc3rtynre2x2g59fvs5u425kysrs8x9jntrs9hqg3he5macrsf/profile) | `@bluedesk-intel` |
-| [Patch (fixer)](https://agentverse.ai/agents/details/agent1qdxmfpnyl7chlz8l4k7z8ya4tuhelrpfukndux80y5m2qfg7uw7kgqr6wm4/profile) | `@bluedesk-patch` |
-| [Review (second reviewer)](https://agentverse.ai/agents/details/agent1qfuksyk3gys8epzt43z2mt2aruvkmkxaya77qxyz4eqj72mdqqadgl93sj6/profile) | `@bluedesk-review` |
-| [OffSec (website tester)](https://agentverse.ai/agents/details/agent1q2qpueudkvks2gpk6a06zrtn3gs5yze647m0drlqenyt08pd7cdyg5ty5rl/profile) | `@bluedesk-offsec-artex` |
+| [Lead](https://agentverse.ai/agents/details/agent1qwfnuv3u452nn8eq7wklp4jn9zlt2e06s9nlj890rr0xwvdc907dqj82yd3/profile) | `@bluedesk-lead` |
+| [Vuln](https://agentverse.ai/agents/details/agent1qwvyduw8zgx62l98c02jkdtj2e4hhrdnn2t7enpjmmynq7q3cunesah76d5/profile) | `@bluedesk-vuln` |
+| [Phish](https://agentverse.ai/agents/details/agent1qdqdh9w9v8ge3rhdccectwxs5kxezfharr26khsswack4na4qkp9jnvrh62/profile) | `@bluedesk-phish` |
+| [Threat Intel](https://agentverse.ai/agents/details/agent1qgksfppv3hc3rtynre2x2g59fvs5u425kysrs8x9jntrs9hqg3he5macrsf/profile) | `@bluedesk-intel` |
+| [Patch](https://agentverse.ai/agents/details/agent1qdxmfpnyl7chlz8l4k7z8ya4tuhelrpfukndux80y5m2qfg7uw7kgqr6wm4/profile) | `@bluedesk-patch` |
+| [Review](https://agentverse.ai/agents/details/agent1qfuksyk3gys8epzt43z2mt2aruvkmkxaya77qxyz4eqj72mdqqadgl93sj6/profile) | `@bluedesk-review` |
+| [OffSec](https://agentverse.ai/agents/details/agent1q2qpueudkvks2gpk6a06zrtn3gs5yze647m0drlqenyt08pd7cdyg5ty5rl/profile) | `@bluedesk-offsec-artex` |
 
-The website tester's deep test is paid, runs only on our own approved demo sites, and needs our test machine to be online.
+The OffSec deep test is paid, runs only on our own approved demo sites, and needs our test machine to be online.
 
 ## See the demo
 
@@ -59,7 +59,7 @@ BlueDesk reads suspicious code without running it. It tests only websites on an 
 <details>
 <summary>Developer notes</summary>
 
-Settings are listed in [.env.example](.env.example). `python3 -m bluedesk.bureau` starts the hosted agents, and `python3 -m bluedesk.offsec_worker` starts the website tester next to ARTEX. `scripts/verify_payment.py <tx hash>` checks a payment on the ledger.
+Settings are listed in [.env.example](.env.example). `python3 -m bluedesk.bureau` starts the hosted agents, and `python3 -m bluedesk.offsec_worker` starts the OffSec worker next to ARTEX. `scripts/verify_payment.py <tx hash>` checks a payment on the ledger.
 
 ## Talk to Lead Agent
 
