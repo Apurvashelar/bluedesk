@@ -1,0 +1,26 @@
+Authentication-Results: mx.acme-corp.example; spf=pass
+ smtp.mailfrom=gmail.com; dkim=pass header.d=gmail.com; dmarc=pass
+ header.from=gmail.com
+From: "Dana Whitfield, CEO" <dana.whitfield.office@gmail.com>
+Reply-To: dana.whitfield.ceo@protonmail.com
+To: alex@acme-corp.example
+Subject: Quick favor
+Date: Sat, 05 Dec 2026 06:40:00 +0000
+Message-ID: <CAF8x-bec-0001@mail.gmail.com>
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: quoted-printable
+MIME-Version: 1.0
+
+Alex,
+
+Are you at your desk? I'm in a meeting and can't talk right now, but I need a=
+ quick favor.
+I need you to purchase 6 Apple gift cards ($200 each) for a client appreciati=
+on surprise. It's urgent and
+needs to be done before end of day. Please keep this confidential for now.
+
+Scratch the back of each card and reply with the codes as soon as possible.
+
+Thanks,
+Dana
+Sent from my iPhone

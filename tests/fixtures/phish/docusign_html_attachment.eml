@@ -1,0 +1,39 @@
+Return-Path: <notify@docusign-esign.example>
+Authentication-Results: mx.acme-corp.example; spf=pass
+ smtp.mailfrom=docusign-esign.example; dkim=pass
+ header.d=docusign-esign.example; dmarc=pass
+ header.from=docusign-esign.example
+From: "DocuSign Electronic Signature" <dse@docusign-esign.example>
+To: finance@acme-corp.example
+Subject: Completed: Please review and sign - Q4 Vendor Agreement
+Date: Sat, 05 Dec 2026 07:12:00 +0000
+Message-ID: <env-88213@docusign-esign.example>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="===============3750793230081097686=="
+
+--===============3750793230081097686==
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: quoted-printable
+
+Acme Legal shared a document with you via DocuSign.
+
+Please review and sign the attached agreement. Open the attachment and sign i=
+n with your email password to access the document.
+This envelope expires today.
+
+--===============3750793230081097686==
+Content-Type: application/pdf
+Content-Transfer-Encoding: base64
+Content-Disposition: attachment; filename="Q4_Vendor_Agreement.pdf.html"
+MIME-Version: 1.0
+
+PCFkb2N0eXBlIGh0bWw+PGh0bWw+PGhlYWQ+PHRpdGxlPkRvY3VTaWduPC90aXRsZT48L2hlYWQ+
+PGJvZHk+CjxoMj5Eb2N1U2lnbiAtIFJldmlldyBEb2N1bWVudDwvaDI+PHA+U2lnbiBpbiB3aXRo
+IHlvdXIgZW1haWwgYWNjb3VudCB0byB2aWV3IGRvY3VtZW50LjwvcD4KPGZvcm0gYWN0aW9uPSJo
+dHRwczovL2RvY3VzaWduLWVzaWduLmV4YW1wbGUvY29sbGVjdC5waHAiIG1ldGhvZD0icG9zdCI+
+CjxpbnB1dCB0eXBlPSJlbWFpbCIgbmFtZT0iZW1haWwiPjxpbnB1dCB0eXBlPSJwYXNzd29yZCIg
+bmFtZT0icGFzcyI+PGJ1dHRvbj5WaWV3IERvY3VtZW50PC9idXR0b24+PC9mb3JtPgo8c2NyaXB0
+PmRvY3VtZW50LndyaXRlKGF0b2IoJ1BIQStURzloWkdsdVp5NHVMand2Y0Q0PScpKTs8L3Njcmlw
+dD4KPC9ib2R5PjwvaHRtbD4=
+
+--===============3750793230081097686==--
