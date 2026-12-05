@@ -1,0 +1,49 @@
+Return-Path: <bounces@mail.weeklybuild.example>
+Received: from mail.weeklybuild.example (mail.weeklybuild.example
+ [198.51.100.20]) by mx.acme-corp.example; Sat, 5 Dec 2026 05:00:02 +0000
+Authentication-Results: mx.acme-corp.example; spf=pass
+ smtp.mailfrom=mail.weeklybuild.example; dkim=pass
+ header.d=weeklybuild.example; dmarc=pass header.from=weeklybuild.example
+From: "The Weekly Build" <news@weeklybuild.example>
+To: jordan@acme-corp.example
+Subject:
+ The Weekly Build #142: SQLite tricks, Rust 2026 edition, and a free webinar
+Date: Sat, 05 Dec 2026 05:00:00 +0000
+Message-ID: <issue142@weeklybuild.example>
+List-Unsubscribe: <https://weeklybuild.example/unsubscribe?u=abc123>
+MIME-Version: 1.0
+Content-Type: multipart/alternative;
+ boundary="===============5774643357702583873=="
+
+--===============5774643357702583873==
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: 7bit
+
+This week: SQLite tricks, the Rust 2026 edition, and our webinar.
+Read online: https://weeklybuild.example/issues/142
+Unsubscribe: https://weeklybuild.example/unsubscribe?u=abc123
+
+--===============5774643357702583873==
+Content-Type: text/html; charset="utf-8"
+Content-Transfer-Encoding: quoted-printable
+MIME-Version: 1.0
+
+<html><body>
+<h1>The Weekly Build #142</h1>
+<p>Hi there, here is what we read this week.</p>
+<ul>
+<li><a href=3D"https://weeklybuild.example/r/1?utm_source=3Dnewsletter&amp;ut=
+m_medium=3Demail">Five SQLite tricks you missed</a></li>
+<li><a href=3D"https://weeklybuild.example/r/2?utm_source=3Dnewsletter">What =
+changed in the Rust 2026 edition</a></li>
+<li><a href=3D"https://weeklybuild.example/events/webinar">Join our free webi=
+nar on Thursday</a></li>
+</ul>
+<p>Thanks for reading. See you next week!</p>
+<p><a href=3D"https://weeklybuild.example/unsubscribe?u=3Dabc123">Unsubscribe=
+</a> | <a href=3D"https://weeklybuild.example/prefs">Email preferences</a></p>
+<img src=3D"https://weeklybuild.example/open.gif?u=3Dabc123" width=3D"1" heig=
+ht=3D"1">
+</body></html>
+
+--===============5774643357702583873==--
