@@ -604,13 +604,24 @@ def artex_approve_targets(task_id: str) -> list[str]:
             raw = str(tool_input.get("url") or tool_input.get("host") or tool_input.get("target") or "")
             match = _TARGET_IN_REASON.search(str(item.get("reason") or ""))
             host = _host(raw) if raw else (match.group(1) if match else "")
-            allowed = bool(host) and bool(deep_scan_host(host))
+            allowed = bool(host) and (bool(deep_scan_host(host)) or host in _deep_host_addresses())
             decision = "allowed" if allowed else "denied"
             _raw_request("POST", f"/api/intercept/pending/{item.get('id')}/decide", {"decision": decision}, token)
             decided.append(f"{decision} {host or '(unknown)'}")
     except Exception:
         return decided
     return decided
+
+
+def _deep_host_addresses() -> set[str]:
+    """IP addresses the allowlisted deep-scan hosts resolve to right now (ARTEX gates raw IPs separately)."""
+    addresses: set[str] = set()
+    for name in _DEEP_HOSTS:
+        try:
+            addresses |= {info[4][0] for info in socket.getaddrinfo(name, 443)}
+        except OSError:
+            continue
+    return addresses
 
 
 def artex_resume(task_id: str) -> None:
