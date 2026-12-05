@@ -67,7 +67,13 @@ def _step_vuln(state: AuditState) -> str:
     state.report = report
     state.flagged = [p for p in (getattr(report, "packages", None) or []) if p.get("advisories")]
     state.lines["vuln"] = f"{getattr(report, 'verdict', '?')} ({getattr(report, 'score', 0)}/100)"
-    return format_repo_report(report, "full")
+    from bluedesk.panel import _panel
+
+    text = format_repo_report(report, "full")
+    if str(getattr(report, "verdict", "")).upper() in {"", "ERROR"}:
+        return text
+    floor = any(getattr(f, "severity", "") == "critical" for f in getattr(report, "findings", []) or [])
+    return text + _panel("repo", f"{state.owner}/{state.repo}", report.verdict, text, floor)
 
 
 def _step_intel(state: AuditState) -> str:
@@ -150,7 +156,9 @@ def _step_review(state: AuditState) -> str:
     if not state.pr_number:
         state.lines["review"] = "nothing to review"
         return "**Review Agent: nothing to review.** No pull request was opened."
-    text = Review().review_pr(f"{state.owner}/{state.repo}", state.pr_number, post=True)
+    from bluedesk.panel import review as with_panel
+
+    text = with_panel(Review().review_pr(f"{state.owner}/{state.repo}", state.pr_number, post=True), state.pr_number)
     state.lines["review"] = "REQUEST_CHANGES" if "REQUEST_CHANGES" in text else ("APPROVE" if "APPROVE" in text else "done")
     return text
 
@@ -256,4 +264,6 @@ def phish_paid_report(raw_email: str) -> str:
     from bluedesk.phish import Phish
     from bluedesk.skills.intel_sources import enrich_lines
 
-    return Phish().analyze(raw_email, enrich=enrich_lines)
+    from bluedesk.panel import phish
+
+    return phish(raw_email, enrich=enrich_lines)

@@ -72,13 +72,13 @@ class RoutingOrderTest(unittest.TestCase):
             "From: GitHub <noreply@githuh-security.example>\nTo: dev@acme.example\nSubject: Verify your account now\n\n"
             "Your account will be suspended. Verify immediately: https://github.com/login-verify/x\n"
         )
-        with mock.patch("bluedesk.lead._vuln.scan_repo") as scan:
+        with mock.patch("bluedesk.lead.panel.repo") as scan:
             text, _ = handle_text(Session(), raw)
         scan.assert_not_called()
         self.assertTrue(text.startswith("**Phish Agent"))
 
     def test_bare_github_url_goes_to_vuln(self):
-        with mock.patch("bluedesk.lead._vuln.scan_repo", return_value="Vuln Agent: CLEAN") as scan:
+        with mock.patch("bluedesk.lead.panel.repo", return_value="Vuln Agent: CLEAN") as scan:
             text, _ = handle_text(Session(), "is https://github.com/foo/bar safe?")
         scan.assert_called_once_with("https://github.com/foo/bar")
         self.assertIn("Vuln Agent", text)

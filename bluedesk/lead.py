@@ -27,6 +27,7 @@ from bluedesk.patch import Patch
 from bluedesk.offsec import OffSec
 from bluedesk.intel import Intel
 from bluedesk.vuln import Vuln
+from bluedesk import panel
 
 NAME = "Lead Agent"
 ROOT = Path(__file__).resolve().parents[1]
@@ -341,7 +342,7 @@ def _route_enterprise(session: Session, raw: str, lowered: str) -> tuple[str, bo
             False,
         )
     if lowered.startswith("scan repo ") or lowered.startswith("check repo "):
-        return _vuln.scan_repo(raw.split(maxsplit=2)[2]), True
+        return panel.repo(raw.split(maxsplit=2)[2]), True
     # Explicit commands keep their own agent even when the argument is a GitHub link.
     if lowered.startswith(("intel", "threat intel", "deep scan", "scan ", "scan findings")):
         return None
@@ -349,13 +350,13 @@ def _route_enterprise(session: Session, raw: str, lowered: str) -> tuple[str, bo
 
     if lowered.startswith("analyze email") or lowered.startswith("phish "):
         body = raw.split(maxsplit=1)[1] if lowered.startswith("phish ") else raw[len("analyze email"):]
-        return _phish.analyze(body.strip()) + _PHISH_UPSELL, True
+        return panel.phish(body.strip()) + _PHISH_UPSELL, True
     # A pasted email is an email even if it links to GitHub (footer, or a GitHub-impersonation phish).
     if "\n" in raw and looks_like_email(raw):
-        return _phish.analyze(raw) + _PHISH_UPSELL, True
+        return panel.phish(raw) + _PHISH_UPSELL, True
     target = _github_target(raw)
     if target:
-        return _vuln.scan_repo(target), True
+        return panel.repo(target), True
     return None
 
 
