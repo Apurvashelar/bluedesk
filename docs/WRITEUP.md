@@ -23,7 +23,7 @@ A **Tribunal** of three LLM sub-agents checks every Phish, Vuln and Review verdi
 ## How BlueDesk uses Fetch.ai
 
 - **uAgents.** Each of the seven is a uAgents `Agent` with its own seed-derived address.
-- **Agentverse registration.** All seven agents are registered on Agentverse, each with its own address, handle, avatar and README. Lead is `@bluedesk-lead`. The OffSec worker is `@bluedesk-offsec-artex`.
+- **Agentverse registration.** All seven agents are registered on Agentverse, each with its own address, handle, avatar and README. Lead is `@bluedesk-lead`. The specialists are `@bluedesk-vuln`, `@bluedesk-phish`, `@bluedesk-intel`, `@bluedesk-patch` and `@bluedesk-review`. The OffSec worker is `@bluedesk-offsec-artex`.
 - **Agent Chat Protocol and ASI:One.** Every agent speaks the Agent Chat Protocol, so ASI:One can find it and talk to it.
 - **Bureau.** Lead and the five specialists run in one uAgents Bureau on Render. That gives one process and one public `/submit` endpoint, and the Bureau routes each envelope to the right agent by address.
 - **Mailbox agent for on-prem work.** The OffSec worker is a mailbox agent on the team's own machine, next to ARTEX. It makes only outbound connections to Agentverse, so the pentest engine never leaves the customer-controlled network and needs no inbound port.
@@ -93,6 +93,12 @@ Per-task pricing fits small companies. They have no seat licenses, no annual con
 
 - Code: https://github.com/Apurvashelar/bluedesk
 - Lead on Agentverse: https://agentverse.ai/agents/details/agent1qwfnuv3u452nn8eq7wklp4jn9zlt2e06s9nlj890rr0xwvdc907dqj82yd3/profile
+- Vuln on Agentverse: https://agentverse.ai/agents/details/agent1qwvyduw8zgx62l98c02jkdtj2e4hhrdnn2t7enpjmmynq7q3cunesah76d5/profile
+- Phish on Agentverse: https://agentverse.ai/agents/details/agent1qdqdh9w9v8ge3rhdccectwxs5kxezfharr26khsswack4na4qkp9jnvrh62/profile
+- Threat Intel on Agentverse: https://agentverse.ai/agents/details/agent1qgksfppv3hc3rtynre2x2g59fvs5u425kysrs8x9jntrs9hqg3he5macrsf/profile
+- Patch on Agentverse: https://agentverse.ai/agents/details/agent1qdxmfpnyl7chlz8l4k7z8ya4tuhelrpfukndux80y5m2qfg7uw7kgqr6wm4/profile
+- Review on Agentverse: https://agentverse.ai/agents/details/agent1qfuksyk3gys8epzt43z2mt2aruvkmkxaya77qxyz4eqj72mdqqadgl93sj6/profile
+- OffSec worker (ARTEX) on Agentverse: https://agentverse.ai/agents/details/agent1q2qpueudkvks2gpk6a06zrtn3gs5yze647m0drlqenyt08pd7cdyg5ty5rl/profile
 - Remediation PR from the live audit: https://github.com/Apurvashelar/kyuto-prod/pull/1
 - Demo video: [DEMO VIDEO]
 - ASI:One chats: [ASI:One shared chats]
