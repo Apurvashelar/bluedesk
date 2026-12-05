@@ -38,7 +38,8 @@ def phish(raw: str | bytes, enrich: Callable[[list[str]], list[str]] | None = No
         text = format_report(report, detail)
     except Exception as exc:
         return f"Phish Agent: could not analyze that input ({type(exc).__name__})."
-    floor = any(f.rule_id in _CRITICAL_PHISH_RULES for f in report.findings)
+    # Attacker-controlled text reaches the panel, so a deterministic "malicious" can never be argued down.
+    floor = any(f.rule_id in _CRITICAL_PHISH_RULES for f in report.findings) or report.score >= 70
     subject = f"email from {report.sender or 'unknown sender'}" + (f", subject '{report.subject[:80]}'" if report.subject else "")
     if report.input_kind in {"text", "url"} and not report.findings:
         return text
@@ -55,7 +56,7 @@ def repo(target: str, detail: str = "full") -> str:
         return f"Vuln Agent: could not scan {target} ({type(exc).__name__})."
     if report.verdict == "ERROR":
         return text
-    floor = any(f.severity == "critical" for f in report.findings) or any(
+    floor = report.verdict == "MALICIOUS" or any(f.severity == "critical" for f in report.findings) or any(
         any(str(a).startswith("MAL-") for a in (p.get("advisories") or [])) for p in report.packages
     )
     return text + _panel("repo", report.target or target, report.verdict, text, floor)

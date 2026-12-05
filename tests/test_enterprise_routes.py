@@ -58,6 +58,14 @@ class RouteTest(unittest.TestCase):
         self.assertEqual((target, consent), ("github.com/a/b", False))
 
 
+class ProfileLimitsTest(unittest.TestCase):
+    def test_agentverse_profile_fields_fit(self):
+        from bluedesk.lead import AGENTVERSE_DESCRIPTION, ROOT
+
+        self.assertLessEqual(len(AGENTVERSE_DESCRIPTION), 300)
+        self.assertLessEqual(len((ROOT / "bluedesk" / "AGENT_README.md").read_text()), 80000)
+
+
 class RoutingOrderTest(unittest.TestCase):
     def test_intel_on_a_github_url_stays_with_intel(self):
         with mock.patch("bluedesk.lead._vuln.scan_repo") as scan, mock.patch(

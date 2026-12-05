@@ -435,9 +435,9 @@ def build_agent() -> Agent:
 
 AGENTVERSE_NAME = "BlueDesk"
 AGENTVERSE_DESCRIPTION = (
-    "BlueDesk: a pay-per-use, seven-agent security desk. One prompt runs Vuln (malicious repos, North Korean fake job-test lures, "
-    "npm hijacks), Threat Intel (VirusTotal, urlscan, abuse.ch, OTX, OSV), OffSec (consented web baseline, paid ARTEX pentest), "
-    "Patch (fix PR) and Review (PR review). Phish Agent triages emails for half a cent on the Fetch.ai Payment Protocol."
+    "Pay-per-use security desk: 7 agents in one chat. Vets GitHub repos for malware and fake job-test lures, "
+    "triages phishing email for half a cent, enriches IOCs on VirusTotal/OTX/abuse.ch, grades your site, "
+    "then opens and reviews the fix PR."
 )
 
 

@@ -72,7 +72,7 @@ def _step_vuln(state: AuditState) -> str:
     text = format_repo_report(report, "full")
     if str(getattr(report, "verdict", "")).upper() in {"", "ERROR"}:
         return text
-    floor = any(getattr(f, "severity", "") == "critical" for f in getattr(report, "findings", []) or [])
+    floor = str(report.verdict).upper() == "MALICIOUS" or any(getattr(f, "severity", "") == "critical" for f in getattr(report, "findings", []) or [])
     return text + _panel("repo", f"{state.owner}/{state.repo}", report.verdict, text, floor)
 
 
