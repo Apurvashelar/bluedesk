@@ -1,69 +1,79 @@
-# BlueDesk demo video script
+# BlueDesk demo video script 🎬
 
-Target length: about 3 minutes 55 seconds. Deck is `demo/index.html` (open it in a browser, press `f` for full screen, arrow keys or space to advance). Every ASI:One prompt starts with `@bluedesk-lead`.
+The full cut runs about 5 minutes. The short cut runs about 4 minutes: skip every row marked ✂️.
 
-## Part 1: deck (0:00 to 1:08)
+Open [demo/index.html](../demo/index.html) for the slides and [demo/runbook.html](../demo/runbook.html) for setup, commands and fixes. Every ASI:One prompt is in the runbook with a copy button.
 
-| Time | On screen | Presenter says |
+Talk the way you would talk to a friend who writes code. Smile on the jokes. Pause after the numbers.
+
+## Intro (0:00 to 1:05)
+
+| Time | On screen | Say |
 |---|---|---|
-| 0:00 | Slide 1, title with the seven avatars | This is BlueDesk, an on-demand AI security team. Seven Fetch.ai agents, one chat in ASI:One, and you pay per task. |
-| 0:08 | Slide 2, the three attacks and the crossed-out SOC, email vendor and pentest retainer | Small companies get the same attacks as banks: hijacked npm packages, fake job-interview repos from North Korea, phishing aimed at finance. They have no SOC, no email vendor and no pentest retainer. |
-| 0:20 | Slide 3, the team | So we built the team. Lead runs it, and six specialists each do one job. |
-| 0:26 | Slide 4, the Tribunal flow | Two things make it enterprise ready. First, the Tribunal. On Phish, Vuln and Review verdicts, two sub-agents argue and a Judge rules. Code limits any change to one level, and known-bad evidence can never be argued down. |
-| 0:40 | Slide 5, ARTEX | Second, ARTEX. Attackers abused this framework so heavily that its creator pulled it, and the FBI warned about it in November. We give defenders the same engine, behind payment, consent, an allowlist and ARTEX's own target gate. |
-| 0:56 | Slide 6, Fetch.ai stack | It all runs on Fetch.ai: a uAgents Bureau, seven Agentverse profiles, the Chat Protocol and the Payment Protocol. |
-| 1:03 | Slide 7, architecture | Here's how it fits together. |
-| 1:06 | Slide 8, live demo | Let's see it live. |
+| 0:00 | Slide 1, title | Hi! This is BlueDesk, a security team you can message. It is seven agents in one ASI:One chat, you pay per task, and nobody asks for a standup. |
+| 0:10 | Slide 2, the problem | A five person startup gets the same attacks as a bank. The bank has a security team. The startup has whoever is still awake. |
+| 0:19 | Slide 3, meet the team | So we built the team. Lead takes your request and six specialists do the work. |
+| 0:26 | Slide 4, specialists | Vuln reads a repository without cloning it. Phish runs about 65 checks on a reported email. Threat Intel asks 13 sources. OffSec grades your live site. Patch opens the fix as a pull request, and Review runs 46 security checks on it. Yes, it reads the whole diff. |
+| 0:47 | Slide 5, Tribunal | We also do not trust a first opinion. On email, repository and code review verdicts, one sub agent argues for the verdict and another argues against it. Then a judge rules in a few seconds. Our code stops them from talking down known malware, however persuasive the attacker's text is. |
+| 1:01 | Slide 6, four stories | Here are four real situations. |
 
-## Part 2: live demo in ASI:One (1:08 to 2:56)
+## Story A: the LinkedIn gig (1:05 to 1:55)
 
-### Scene A: a developer gets targeted (1:08 to 1:50)
-
-| Time | On screen | Presenter says |
+| Time | On screen | Say |
 |---|---|---|
-| 1:08 | ASI:One chat. Type: `@bluedesk-lead I received this repo from someone on LinkedIn, they are willing to pay me to fix the issues. Can I clone and review: https://github.com/paalgyula/react-fe-exam` | A developer gets a LinkedIn offer: fix the bugs in this repo and get paid. Before cloning it, they ask BlueDesk. |
-| 1:17 | Reply arrives in about 5 seconds: MALICIOUS 100/100. Scroll slowly past the hidden `folderOpen` task, the jsonkeeper.com stager, `server/controllers/reportController.js:169` with `new Function`, the Contagious Interview guidance and "Tribunal upheld, 100%". | Five seconds. Malicious, 100 out of 100. Vuln never cloned or ran it. A hidden VS Code task fires when the folder opens and pulls a stager from jsonkeeper.com. It's North Korea's Contagious Interview playbook, and the Tribunal upheld it. |
-| 1:33 | Type: `@bluedesk-lead My teammate already opened that repo in VS Code yesterday. The task fetched https://www.jsonkeeper.com/b/QJZCG. Enrich that indicator and tell me what to do.` | But a teammate already opened it. |
-| 1:38 | Threat Intel reply: MALICIOUS 85/100, VirusTotal 10/91, 3 OTX pulses, block at DNS, proxy and mail gateway. | Threat Intel checks the stager: malicious, ten VirusTotal engines, three OTX pulses. Then it says what to do: block it at DNS, the proxy and the mail gateway. |
+| 1:05 | Slide 7, news clips | Someone on LinkedIn offers you money to fix a few bugs. Microsoft and Atlassian have both written about this. North Korean hackers send a repository, and opening it runs their malware. |
+| 1:17 | ASI:One, send the LinkedIn prompt | So before cloning, our developer asks BlueDesk. |
+| 1:26 | Reply: MALICIOUS 100/100. Scroll slowly | Malicious, 100 out of 100. Vuln never cloned it. A VS Code task runs when you open the folder, and the server runs whatever a remote host sends back. The report tells you not to open it and what to do if you already did. |
+| 1:40 ✂️ | Send the teammate prompt | Naturally, a teammate already opened it. |
+| 1:45 ✂️ | Threat Intel reply. Read the counts on screen | Threat Intel checks the address the task calls, shows which sources flag it, and tells us what to block. |
 
-### Scene B: the whole team on one repo (1:50 to 2:36)
+## Story B: one sentence, new pull request (1:55 to 3:00)
 
-| Time | On screen | Presenter says |
+| Time | On screen | Say |
 |---|---|---|
-| 1:50 | Type: `@bluedesk-lead Run a full security audit of Apurvashelar/kyuto-prod. I am authorized to test this target` | Now the whole team, from one sentence. |
-| 1:55 | One report arrives after about 20 seconds: the "high risk" headline, one line per agent (Vuln, Threat Intel, OffSec grade D, Patch, Review), the numbered "Do this now" list and the Judge's ruling. Scroll slowly. | One report. Vuln finds the hijacked chalk and debug versions. Threat Intel confirms them. OffSec grades the live site a D. Patch opens the fix, Review runs 46 security checks on it, and three sub-agents debate the verdicts. Then it tells you exactly what to do. |
-| 2:20 | Click "open pull request 1". GitHub PR page: version pins, advisory links, aftercare checklist, Review's comment. | And here's the fix on GitHub. About twenty seconds, start to finish. |
+| 1:55 | Slide 8, chalk and debug | In September 2025 an attacker phished one npm maintainer and published bad versions of chalk and debug. Those packages have over 2 billion downloads a week. Our demo app still uses two of the bad versions. On purpose, I promise. |
+| 2:07 | ASI:One, send the full audit prompt | One sentence puts the whole team on it. |
+| 2:13 | One report arrives. Scroll past the headline, the agent lines and "Do this now" | One report. Vuln found the bad versions and Threat Intel confirmed them. OffSec graded the live site. Patch opened a pull request, Review checked it, and the Tribunal gave a second opinion. The to-do list at the bottom is numbered, so Monday morning is planned. |
+| 2:30 | Send `details patch`, then `details review` | Any agent will show its work. Patch shows the versions it picked. Review shows its checks, and the judge explains the ruling. |
+| 2:41 | Click the pull request link. Scroll the table, the checklist and Review's comment | This pull request did not exist two minutes ago. It rolls both packages back to a clean release and links the advisories. It lists the cleanup steps, including which secrets to rotate. Review posted its verdict underneath. |
+| 2:55 ✂️ | Terminal, `gh pr list` with the creation time | GitHub agrees about the timestamp. |
 
-### Scene C: the finance team's phishing email (2:36 to 2:56)
+## Story C: the password email (3:00 to 3:18)
 
-| Time | On screen | Presenter says |
+| Time | On screen | Say |
 |---|---|---|
-| 2:36 | Type: `@bluedesk-lead Investigate the 'password expires today' email our finance team reported as suspicious` | Finance forwards a "password expires today" email. |
-| 2:41 | Phish reply: MALICIOUS 100/100 with its reasons. | Malicious, 100 out of 100, with the reasons spelled out. The deep investigation with live threat intel costs half a cent, 0.005 FET, on the Payment Protocol. |
+| 3:00 | ASI:One, send the finance email prompt | Finance reports an email that says "your password expires today". |
+| 3:07 | Phish reply with reasons | It is malicious, and Phish shows why. A deeper investigation costs 0.005 test FET, about half a cent. |
 
-## Part 3: paid ARTEX pentest (2:56 to 3:40)
+## Story D: the serious one, and the receipts (3:18 to 5:00)
 
-| Time | On screen | Presenter says |
+Drop the jokes for the first two rows.
+
+| Time | On screen | Say |
 |---|---|---|
-| 2:56 | ASI:One: send `@bluedesk-lead deep scan kyuto-prod.onrender.com I am authorized to test this target`; show the payment invoice reply. Then the buyer terminal: run `PYTHONPATH=. .venv/bin/python scripts/pay_service.py --message "deep scan kyuto-prod.onrender.com I am authorized to test this target"`. Show `RequestPayment ... 0.1 FET`, `CommitPayment: <tx hash>`, then the dispatch message. | Now a paid pentest. Lead sends an invoice for 0.1 FET. Our buyer agent pays on the Dorado testnet, and Lead checks the transaction on the ledger before dispatching anything. |
-| 3:09 | Worker terminal. Highlight `DeepScanRequest received from ... host ...`, `ARTEX task created ...`, and `ARTEX target gate for task ...` approving our host and denying the others. In the buyer terminal, the `ChatMessage: OffSec Agent: ARTEX task <id> started on <host>. Findings will follow.` line. | On our machine, the OffSec worker gets a typed DeepScanRequest through its mailbox, with no open port. It starts an ARTEX task, and the target gate approves our host and nothing else. |
-| 3:21 | Browser, ARTEX dashboard at `localhost:8787`: the task, its planned tests, ASI:One as the model. | Here's the task in ARTEX, with the tests it planned and ASI:One as its model. |
-| 3:28 | **Edit cut.** Buyer terminal: `ChatMessage: OffSec Agent: ARTEX task <id> ... status ...`, then `final message received`. | The summary comes back. To be straight: a full run needs a funded, stronger model. In our demo window, ARTEX planned its tests and reported no findings. |
+| 3:18 | Slide 9, FBI alert | This is ARTEX, an AI penetration testing framework. In November the FBI published an alert about it. Some intrusions reached privileged access in under three hours. In attacks on South Korean financial firms, the data of about 67,000 people was taken. |
+| 3:32 ✂️ | Slide 10, headlines | Its creator took the code down in October. Copies are still around. Microsoft, Google, Amazon and Cloudflare have all published reports. |
+| 3:40 | Slide 11, what ARTEX does | You give ARTEX a goal in plain words. Its agents plan tests, run them in a sandbox and share what they learn. This text comes from our own paid run this morning. |
+| 3:50 | Slide 12, four locks | We offer it to defenders behind four checks. You pay first. You state that you are authorized. The host must be on our allowlist. ARTEX also asks before it touches a target. |
+| 4:01 ✂️ | Slide 13, attacker behavior and our agents | The reports describe attackers hunting for secrets, bad packages and exposed servers. Our agents look for those first. |
+| 4:08 | ASI:One, send the deep scan prompt and show the invoice | Here is a paid order. Lead sends an invoice for 0.1 test FET. |
+| 4:15 | Right terminal, run the buyer. Show RequestPayment, CommitPayment, CompletePayment | Our buyer agent pays on the Fetch testnet, and Lead checks the ledger before it does any work. |
+| 4:25 | New tab, run `verify_payment.py` | You do not have to take our word for it. This asks the ledger. Payment succeeded, with the block number, both wallets and the amount. |
+| 4:34 | Left terminal, worker log | The worker on our own machine gets a typed request through its mailbox. It starts an ARTEX task, and the target gate allows our host. |
+| 4:43 | Run `artex_task.py 5`, then show the dashboard | Here is this morning's paid run. ARTEX identified the target, planned its tests and then stopped to ask a human. It has zero findings, and we are not going to invent any. |
 
-## Part 4: close (3:40 to 3:55)
+## Outro (5:00 to 5:20)
 
-| Time | On screen | Presenter says |
+| Time | On screen | Say |
 |---|---|---|
-| 3:40 | Slide 9, what's next and links | BlueDesk is a security team for companies that can't hire one. You pay for the one email or the one pentest you need today. The code and Lead's Agentverse profile are linked below. Thanks. |
+| 5:00 | Slide 15, Fetch.ai stack | All of this runs on Fetch.ai. The agents are on Agentverse, they talk over the Chat Protocol, and they charge through the Payment Protocol. |
+| 5:07 ✂️ | Slide 16, architecture | Lead and five specialists run in the cloud. The pentest worker stays on our own machine. |
+| 5:11 | Slide 17, close | BlueDesk is for teams that cannot hire a security team. You pay for the one email or the one pentest you need today. Thanks for watching, and please do not clone that repository. |
 
-## Recording checklist
+## Recording notes
 
-- Two minutes before recording, send Lead one message in ASI:One (for example `pricing`) so the Render service is awake.
-- Start ARTEX and check that the dashboard loads at `http://localhost:8787`.
-- Start the OffSec worker in its own terminal with the same `OFFSEC_SEED` as the registered worker (otherwise its address won't match Lead's `OFFSEC_WORKER_ADDRESS`, Lead reports the worker offline and never asks for payment). Also set `LEAD_AGENT_ADDRESS`, `ARTEX_URL=http://127.0.0.1:8787`, `ARTEX_USER`, `ARTEX_PASSWORD`, and `DEEP_SCAN_REPORT_MINUTES=3` so the summary arrives within the take. Then run `PYTHONPATH=. python3 -m bluedesk.offsec_worker` and wait for its address to print.
-- In the buyer terminal, set `BUYER_SEED` and `LEAD_ADDRESS`, and make sure the buyer wallet has Dorado testnet FET (`PYTHONPATH=. python3 scripts/pay_service.py --print-wallet` shows the address to fund).
-- Open tabs in this order: the deck (`demo/index.html`, full screen), ASI:One with a fresh chat, the kyuto-prod pull requests page on GitHub, the ARTEX dashboard. Put the buyer and worker terminals side by side.
-- Check the kyuto-prod pull requests before recording. A fresh full audit may open a new pull request or reuse PR #1, so click whichever link Patch posts.
-- If a reply is slow in ASI:One, check the task details panel or reload once. Cut the wait in editing.
-- Do not push to main while recording. A push can redeploy Render and drop the agents mid-take.
-- Turn off notifications and close tabs that show keys or wallet seeds.
+- Run the setup section of the runbook first. The OffSec worker may already be running, so check with `pgrep` before you start one.
+- Do not run the full audit before the take. The pull request should appear on camera.
+- Cut the waiting in the edit. The buyer's final ARTEX message arrives about 3 minutes after payment.
+- Slide 14 holds the payment receipt from this morning. Use it if the live payment fails, and say when it ran.
+- Say what is on screen. If a count or grade differs from your memory, read the screen.

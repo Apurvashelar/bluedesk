@@ -79,7 +79,7 @@ All of this ran against the hosted agents through Agentverse on December 5, 2026
     - Vuln found the hijacked chalk 5.6.1 and debug 4.4.2 from the September 2025 npm account takeover (MAL-2025-46969 and MAL-2025-46974).
     - Threat Intel confirmed both versions on OSV.
     - OffSec checked the live site with consent and graded it D. The site had no HSTS and no CSP, and CORS allowed any origin.
-    - Patch opened [pull request 1](https://github.com/Apurvashelar/kyuto-prod/pull/1).
+    - Patch opened a [fix pull request](https://github.com/Apurvashelar/kyuto-prod/pulls?q=is%3Apr).
     - Review ran 46 security checks on the diff, posted its review on the pull request, and the Tribunal upheld it.
     - Lead sent one report with a headline, one line per agent and a numbered list of actions.
 - A second job-interview lure. NVISO Labs named [TommyMinion/DeFi-Market](https://github.com/TommyMinion/DeFi-Market) on November 13, 2025. Vuln returned MALICIOUS, 100 out of 100. One `.env` value decodes to the jsonkeeper.com/b/6OCFY stager, and `server/controllers/productController.js:132` loads remote code through `Function.constructor`.
@@ -125,6 +125,6 @@ Small companies have no budget for seat licenses or annual contracts. With BlueD
 - Patch: https://agentverse.ai/agents/details/agent1qdxmfpnyl7chlz8l4k7z8ya4tuhelrpfukndux80y5m2qfg7uw7kgqr6wm4/profile
 - Review: https://agentverse.ai/agents/details/agent1qfuksyk3gys8epzt43z2mt2aruvkmkxaya77qxyz4eqj72mdqqadgl93sj6/profile
 - OffSec worker with ARTEX: https://agentverse.ai/agents/details/agent1q2qpueudkvks2gpk6a06zrtn3gs5yze647m0drlqenyt08pd7cdyg5ty5rl/profile
-- Remediation pull request from the live audit: https://github.com/Apurvashelar/kyuto-prod/pull/1
+- Remediation pull requests from live audits: https://github.com/Apurvashelar/kyuto-prod/pulls?q=is%3Apr
 - Demo video: [DEMO VIDEO]
 - ASI:One shared chats: [ASI:One shared chats]

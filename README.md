@@ -12,6 +12,8 @@ Built at the SJSU Fetch-a-thon 2026 for the Best Use of Fetch.ai track.
 - **Agent address:** `agent1qwfnuv3u452nn8eq7wklp4jn9zlt2e06s9nlj890rr0xwvdc907dqj82yd3`
 - **Hosted endpoint:** `https://bluedesk-lead.onrender.com/submit`
 - **Demo video:** coming soon
+- **Slides:** [demo/index.html](demo/index.html), with a [demo runbook](demo/runbook.html) (clone and open in a browser)
+- **Write-up:** [docs/WRITEUP.md](docs/WRITEUP.md)
 
 > **Tip for judges:** type in the ASI:One message box, not the To: search. Replies can take 1 to 2 minutes or need a reload. A verdict may appear in ASI:One's task details panel instead of the chat bubble.
 
@@ -31,10 +33,20 @@ Seven registered Agentverse agents. Lead and the five specialists (Vuln, Phish, 
 
 ## Demos
 
-1. **One prompt, every agent.** `full audit Apurvashelar/kyuto-prod I am authorized to test this target`. Vuln flags chalk 5.6.1 and debug 4.4.2 (the September 2025 npm hijack). Threat Intel confirms both on OSV. OffSec grades the live deployment. Patch opens [the fix PR](https://github.com/Apurvashelar/kyuto-prod/pull/1). Review posts its verdict on that PR.
-2. **North Korean fake job-test repo.** `is https://github.com/TommyMinion/DeFi-Market safe to open?` This is a live Contagious Interview lure named by [NVISO Labs](https://blog.nviso.eu/2025/11/13/contagious-interview-actors-now-utilize-json-storage-services-for-malware-delivery/). Vuln returns MALICIOUS with the decoded jsonkeeper stager and the `Function.constructor` loader at file:line, read from a tarball and never run.
-3. **Phishing for half a cent.** `check email` or `analyze email <raw email>` gives a free verdict. `phish scan sample` charges 0.005 testnet FET and adds threat-intel enrichment.
-4. **Paid pentest.** `deep scan kyuto.apurvashelar.me I am authorized to test this target` charges 0.1 testnet FET and dispatches an ARTEX run to the OffSec worker.
+Send these to `@bluedesk-lead` in ASI:One.
+
+1. **A job offer that is malware.** `I received this repo from someone on LinkedIn, they are willing to pay me to fix the issues. Can I clone and review: https://github.com/paalgyula/react-fe-exam`. Vuln returns MALICIOUS with the folder-open VS Code task and the remote code loader at file:line. It reads a tarball and never runs it. Do not open that repository.
+2. **One prompt, the whole team.** `Run a full security audit of Apurvashelar/kyuto-prod. I am authorized to test this target`. Vuln flags chalk 5.6.1 and debug 4.4.2 (the September 2025 npm hijack). Threat Intel confirms both on OSV. OffSec grades the live site. Patch opens a [fix pull request](https://github.com/Apurvashelar/kyuto-prod/pulls?q=is%3Apr) and Review posts its verdict on it. Send `details patch` or `details review` for each agent's work.
+3. **Phishing.** `Investigate the 'password expires today' email our finance team reported as suspicious` gives a free verdict. `phish scan sample` charges 0.005 testnet FET and adds threat-intel enrichment.
+4. **Paid pentest.** `deep scan kyuto-prod.onrender.com I am authorized to test this target` charges 0.1 testnet FET and sends an ARTEX run to the OffSec worker.
+
+## Payments
+
+Lead sells through the Fetch.ai Payment Protocol on the Dorado testnet: RequestPayment, CommitPayment, a ledger check, then CompletePayment. It rejects a reused transaction, an underpayment and the wrong wallet. Check any payment yourself:
+
+```bash
+python3 scripts/verify_payment.py 1866959FB1D1E794D1E9CD4A68E354AD7B35306507B83523652B249020A7081C
+```
 
 ## Architecture
 
@@ -64,11 +76,10 @@ OffSec Agent refuses unless the message contains `I am authorized to test this t
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
-PYTHONPATH=. python3 scripts/print_pins.py
 PYTHONPATH=. python3 -m unittest
 ```
 
-`print_pins.py` reads `fixtures/package.json` (chalk 5.6.1, debug 4.4.2). It does not run `npm install`.
+Configuration lives in [.env.example](.env.example). `scripts/set_keys.sh` saves API keys to the git-ignored `.env` without echoing them. A source without a key shows as "not configured". `PYTHONPATH=. python3 -m bluedesk.bureau` starts Lead and the specialists.
 
 ## Talk to Lead Agent
 
@@ -85,59 +96,25 @@ Leave that process running. Open the Agentverse Inspector link it prints and con
 4. `yes` (pins the Express fork). Do not send `yes` after `check fixture`; that opens a pull request on the real kyuto-prod repo.
 5. `scan kyuto-prod.onrender.com I am authorized to test this target` (one message, or the consent phrase as the next message). Connectivity only. `scanme.nmap.org` stays on the allowlist. `scan kyuto.apurvashelar.me` is the same check once https://kyuto.apurvashelar.me resolves. `scan kyuto-prod` is the owner-owned repo and opens no socket.
 
-## Demo scenarios
+## Paid ARTEX pentest
 
-`check express` fetches `package.json` from the public Express fork over HTTPS and, on any error, uses `fixtures/express-compromised/package.json`. That tree pins `debug@4.4.2` (`MAL-2025-46974`, `GHSA-4x49-vf9v-38px`). Vuln Agent flags it, Review Agent re-checks, and Patch Agent pins `debug` to `4.4.1`. Do not `npm install` or run that fork. `check fixture` is still the chalk@5.6.1 path, and a `yes` immediately after it opens the pin pull request on Apurvashelar/kyuto-prod. The demo above sends `yes` only after `check express`.
-
-`scan repo` asks Vuln Agent to read the local tasks.json fixture and flag the folder-open pattern. It does not clone or execute a remote repo. `check email` asks Phish Agent to score the local spoofed mail. The link is the Safe Browsing test URL, matched from a local IOC set, so the malicious verdict does not need a network call.
-
-`python3 -m bluedesk.bureau` starts the same Lead Agent process.
-
-Patch Agent's default `GITHUB_REPO` is `Apurvashelar/kyuto-prod`. Set the variable only to point the pin pull request somewhere else. OffSec Agent's connectivity allowlist is `scanme.nmap.org`, `kyuto-prod.onrender.com` (https://kyuto-prod.onrender.com), and `kyuto.apurvashelar.me`. `scan kyuto-prod` still acknowledges the repo and opens no socket.
-
-## Secrets Lead Agent does not have yet
-
-| Variable | Used by | If it is missing |
-| --- | --- | --- |
-| `GITHUB_TOKEN` | Patch Agent | The pin text still prints. No pull request is opened. |
-| `GITHUB_REPO` | Patch Agent | Defaults to `Apurvashelar/kyuto-prod`. Set `OWNER/REPO` to override. |
-| `EXPRESS_REPO` | Patch Agent | Defaults to `Apurvashelar/express`. `yes` after `check express` opens `bluedesk/pin-debug` against `master`. |
-| `GMAIL_ADDRESS` and `GMAIL_APP_PASSWORD` | Phish Agent inbox | `python3 -m bluedesk.phish` exits with that message. Chat link checks still work. |
-| `VIRUSTOTAL_API_KEY` | Phish Agent | The reply says VirusTotal Public API was not called. |
-| `URLSCAN_API_KEY` | Phish Agent | The reply says urlscan.io was not called. |
-| `BLUEDESK_JUICE_SHOP` | OffSec Agent | Optional extra host for a baseline. The built-in connectivity allowlist already includes scanme.nmap.org, kyuto-prod.onrender.com, and kyuto.apurvashelar.me. |
-| A funded Dorado wallet | OffSec deep scan | `deep scan <host>` requests `FIXED_FET_AMOUNT` (default 0.1) on Dorado stable-testnet. Verification stays false until the transfer is visible. |
-| `OFFSEC_WORKER_ADDRESS` | Lead Agent | Deep scan says the worker is offline and does not request payment. |
-| `ARTEX_URL` and `ARTEX_TOKEN` | OffSec, on a process that can reach ARTEX | Free `scan` stays the connectivity check. `scan findings <task-id>` needs these too. |
-
-## ARTEX
-
-`scan <host>` stays the connectivity check unless `ARTEX_URL` and `ARTEX_TOKEN` are both set. Then an allowlisted host with consent is handed to ARTEX instead, and the reply includes `say: scan findings <task-id>`. `ARTEX_LLM_PROFILE_ID` defaults to 1. `scan findings <task-id>` prints the task status, the critical/high/medium/low counts, and the top 5 titles.
-
-Lead on Render cannot reach the private ARTEX box. The paid `deep scan <host>` (same consent phrase, in one message or the next) checks the allowlist, requests FET, and dispatches a worker that runs next to ARTEX. That worker only makes outbound connections to Agentverse.
-
-Worker, on the ARTEX host:
+Lead on Render cannot reach a private ARTEX install, so a mailbox worker runs next to ARTEX and only makes outbound connections to Agentverse. Set `OFFSEC_SEED`, `LEAD_AGENT_ADDRESS`, `ARTEX_URL`, `ARTEX_USER` and `ARTEX_PASSWORD` (or `ARTEX_TOKEN`) in `.env`, then:
 
 ```bash
-export OFFSEC_SEED="choose-a-long-random-seed"
-export LEAD_AGENT_ADDRESS="agent1q..."
-export ARTEX_URL="http://127.0.0.1:8787"
-export ARTEX_USER="..."
-export ARTEX_PASSWORD="..."
 PYTHONPATH=. python3 -m bluedesk.offsec_worker
 ```
 
-Set `ARTEX_TOKEN` instead of `ARTEX_USER` and `ARTEX_PASSWORD` when a bearer token already exists. Optional: `ARTEX_LLM_PROFILE_ID` (default 1), `DEEP_SCAN_REPORT_MINUTES` (default 20), `OFFSEC_PORT` (default 8092). The worker sends a start notice, then a findings summary, into the chat. Deep scan hosts are `kyuto.apurvashelar.me` and `kyuto-prod.onrender.com`. `scanme.nmap.org` stays on the free connectivity check. The process prints its agent address. Put that address in Lead's `OFFSEC_WORKER_ADDRESS`.
-
-Buyer, after funding the wallet from the faucet:
+Put the address it prints in Lead's `OFFSEC_WORKER_ADDRESS`. A buyer with a funded Dorado wallet sets `BUYER_SEED` and `LEAD_ADDRESS` and runs:
 
 ```bash
-export BUYER_SEED="choose-a-long-random-seed"
-PYTHONPATH=. python3 scripts/pay_deep_scan.py --print-wallet
-export LEAD_ADDRESS="agent1q..."
-PYTHONPATH=. python3 scripts/pay_deep_scan.py
+PYTHONPATH=. python3 scripts/pay_service.py --message "deep scan kyuto-prod.onrender.com I am authorized to test this target"
+PYTHONPATH=. python3 scripts/artex_task.py   # read-only view of the newest ARTEX task
 ```
 
-`LEAD_ADDRESS` is the Lead agent address, not the wallet. `BUYER_PORT` defaults to 8093. The client sends `deep scan kyuto.apurvashelar.me I am authorized to test this target`.
+Deep scan accepts only `kyuto-prod.onrender.com` and `kyuto.apurvashelar.me`.
 
-What was adapted from the Fetch examples and the market notes is in [docs/SKILLS.md](docs/SKILLS.md). The earlier build plan is in [docs/PLAN_FINAL.md](docs/PLAN_FINAL.md).
+## More
+
+- [docs/VIDEO_SCRIPT.md](docs/VIDEO_SCRIPT.md): the demo video script
+- [docs/SKILLS.md](docs/SKILLS.md): what was adapted from the Fetch examples
+- [agentverse/](agentverse): the Agentverse profile of each agent
