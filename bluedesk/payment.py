@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from decimal import Decimal, ROUND_DOWN
 
 from uagents import Context, Protocol
 from uagents_core.contrib.protocols.payment import (
@@ -51,10 +52,26 @@ async def request_payment(ctx: Context, user_address: str, host: str = "") -> No
     await ctx.send(user_address, build_request(recipient, str(ctx.session), host))
 
 
-def verify_fet_payment(transaction_id: str, expected_amount_fet: str, sender: str, logger) -> bool:
+def expected_atestfet() -> int:
+    """FIXED_FET_AMOUNT in atestfet. 0.1 FET is 10**17. Never uses float."""
+    raw = os.getenv("FIXED_FET_AMOUNT", "0.1") or "0.1"
+    try:
+        atoms = (Decimal(raw) * Decimal(10**18)).to_integral_value(ROUND_DOWN)
+    except Exception:
+        return 0
+    if atoms < 0:
+        return 0
+    return int(atoms)
+
+
+def verify_fet_payment(transaction_id: str, sender: str, logger) -> bool:
     """Confirm an atestfet transfer into the Lead Agent wallet. False if it cannot be shown."""
     if _wallet is None:
         logger.error("No wallet set")
+        return False
+    expected = expected_atestfet()
+    if expected <= 0:
+        logger.error("FIXED_FET_AMOUNT is not a positive FET amount")
         return False
     try:
         from cosmpy.aerial.client import LedgerClient, NetworkConfig
@@ -63,7 +80,6 @@ def verify_fet_payment(transaction_id: str, expected_amount_fet: str, sender: st
         return False
     try:
         ledger = LedgerClient(NetworkConfig.fetchai_stable_testnet())
-        expected = int(float(expected_amount_fet) * 10**18)
         recipient = str(_wallet.address())
         tx_response = ledger.query_tx(transaction_id)
         if not tx_response.is_successful():
@@ -85,23 +101,45 @@ def verify_fet_payment(transaction_id: str, expected_amount_fet: str, sender: st
         return False
 
 
+def _used_tx_ids(ctx: Context) -> set[str]:
+    raw = str(ctx.storage.get("used_fet_tx") or "")
+    return {part for part in raw.split(",") if part}
+
+
+def _remember_tx(ctx: Context, transaction_id: str) -> None:
+    used = _used_tx_ids(ctx)
+    used.add(transaction_id)
+    ctx.storage.set("used_fet_tx", ",".join(sorted(used)))
+
+
 @payment_proto.on_message(CommitPayment)
 async def on_commit(ctx: Context, sender: str, msg: CommitPayment):
+    from bluedesk.lead import create_text_chat, note_deep_scan
+    from bluedesk.logic import deep_scan_host
+
+    transaction_id = (msg.transaction_id or "").strip()
+    if transaction_id and transaction_id in _used_tx_ids(ctx):
+        await ctx.send(
+            sender,
+            CancelPayment(transaction_id=transaction_id, reason="Payment transaction was already used"),
+        )
+        return
     buyer = ""
     if isinstance(msg.metadata, dict):
         buyer = str(msg.metadata.get("buyer_fet_wallet") or msg.metadata.get("buyer_fet_address") or "")
     verified = False
     if msg.funds.payment_method == "fet_direct" and msg.funds.currency == "FET" and buyer:
-        verified = verify_fet_payment(msg.transaction_id, str(msg.funds.amount), buyer, ctx.logger)
+        verified = verify_fet_payment(transaction_id, buyer, ctx.logger)
     if not verified:
-        await ctx.send(sender, CancelPayment(transaction_id=msg.transaction_id, reason="Payment verification failed"))
+        await ctx.send(sender, CancelPayment(transaction_id=transaction_id, reason="Payment verification failed"))
         return
-    await ctx.send(sender, CompletePayment(transaction_id=msg.transaction_id))
-    from bluedesk.lead import create_text_chat
-
-    host = str(ctx.storage.get(f"deep:{sender}") or "")
+    if transaction_id:
+        _remember_tx(ctx, transaction_id)
+    await ctx.send(sender, CompletePayment(transaction_id=transaction_id))
+    host = deep_scan_host(str(ctx.storage.get(f"deep:{sender}") or ""))
+    ctx.storage.set(f"deep:{sender}", "")
     if not host:
-        await ctx.send(sender, create_text_chat("OffSec Agent: payment verified, but no target was stored."))
+        await ctx.send(sender, create_text_chat("OffSec Agent: payment verified, but no allowlisted target was stored."))
         return
     worker = os.environ.get("OFFSEC_WORKER_ADDRESS", "").strip()
     if not worker:
@@ -113,6 +151,8 @@ async def on_commit(ctx: Context, sender: str, msg: CommitPayment):
         worker,
         DeepScanRequest(target=host, requester=sender, session=str(ctx.session), consent=True),
     )
+    note_deep_scan(sender, "", "dispatched")
+    ctx.storage.set(f"deep_status:{sender}", "dispatched")
     await ctx.send(sender, create_text_chat("payment verified, deep scan dispatched to OffSec Agent"))
 
 

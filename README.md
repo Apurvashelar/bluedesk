@@ -58,8 +58,6 @@ OffSec Agent refuses unless the message contains `I am authorized to test this t
 
 ## Quickstart
 
-## Run the pin check
-
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
@@ -127,7 +125,7 @@ export ARTEX_PASSWORD="..."
 PYTHONPATH=. python3 -m bluedesk.offsec_worker
 ```
 
-Set `ARTEX_TOKEN` instead of `ARTEX_USER` and `ARTEX_PASSWORD` when a bearer token already exists. Optional: `ARTEX_LLM_PROFILE_ID` (default 1), `ARTEX_MAX_WAIT` (default 1500), `OFFSEC_PORT` (default 8092). The process prints its agent address. Put that address in Lead's `OFFSEC_WORKER_ADDRESS`.
+Set `ARTEX_TOKEN` instead of `ARTEX_USER` and `ARTEX_PASSWORD` when a bearer token already exists. Optional: `ARTEX_LLM_PROFILE_ID` (default 1), `DEEP_SCAN_REPORT_MINUTES` (default 20), `OFFSEC_PORT` (default 8092). The worker sends a start notice, then a findings summary, into the chat. Deep scan hosts are `kyuto.apurvashelar.me` and `kyuto-prod.onrender.com`. `scanme.nmap.org` stays on the free connectivity check. The process prints its agent address. Put that address in Lead's `OFFSEC_WORKER_ADDRESS`.
 
 Buyer, after funding the wallet from the faucet:
 

@@ -443,6 +443,17 @@ def allowlisted_host(target: str) -> str:
     return ""
 
 
+_DEEP_HOSTS = frozenset({"kyuto.apurvashelar.me", "kyuto-prod.onrender.com"})
+
+
+def deep_scan_host(target: str) -> str:
+    """Paid ARTEX scans. scanme.nmap.org stays on the free TCP check only."""
+    host = _host(target)
+    if host in _DEEP_HOSTS:
+        return host
+    return ""
+
+
 class ArtexError(Exception):
     """A readable ARTEX failure. Callers turn this into an OffSec message."""
 
@@ -528,16 +539,10 @@ def artex_findings_report(task_id: str) -> tuple[str, str]:
     status = str(task.get("status") or "unknown")
     raw_counts = task.get("findings") if isinstance(task.get("findings"), dict) else {}
     counts = {name: _count(raw_counts.get(name)) for name in ("critical", "high", "medium", "low")}
-    listed = _artex_request("GET", "/api/exploration/findings", query={"task": task_id})
-    titles: list[str] = []
-    for item in _finding_items(listed):
-        if not isinstance(item, dict):
-            continue
-        title = item.get("title")
-        if title:
-            titles.append(str(title))
-        if len(titles) == 5:
-            break
+    titles = artex_export_titles(task_id)
+    if not titles:
+        listed = _artex_request("GET", "/api/exploration/findings", query={"task": task_id})
+        titles = _titles_from(listed)
     lines = [
         f"OffSec Agent: ARTEX task {task_id} status {status}.",
         "critical: {critical}, high: {high}, medium: {medium}, low: {low}".format(**counts),
@@ -688,6 +693,30 @@ def _count(value: object) -> int:
         return int(value or 0)
     except (TypeError, ValueError):
         return 0
+
+
+def artex_export_titles(task_id: str) -> list[str]:
+    """Titles from the export endpoint. Empty when that call does not succeed."""
+    if not _TASK_ID_RE.fullmatch(task_id or ""):
+        return []
+    try:
+        payload = _artex_request("GET", "/api/exploration/findings/export", query={"task": task_id})
+    except ArtexError:
+        return []
+    return _titles_from(payload)
+
+
+def _titles_from(payload: object) -> list[str]:
+    titles: list[str] = []
+    for item in _finding_items(payload):
+        if not isinstance(item, dict):
+            continue
+        title = item.get("title")
+        if title:
+            titles.append(str(title))
+        if len(titles) == 5:
+            break
+    return titles
 
 
 def _finding_items(payload: object) -> list:

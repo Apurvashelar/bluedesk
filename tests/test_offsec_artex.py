@@ -79,6 +79,9 @@ class _Log:
     def warning(self, *_args, **_kwargs):
         return None
 
+    def info(self, *_args, **_kwargs):
+        return None
+
 
 class _Ctx:
     def __init__(self):
@@ -208,6 +211,8 @@ class ArtexTest(unittest.TestCase):
         titles = [{"title": f"issue-{index}", "severity": "high"} for index in range(6)]
 
         def urlopen(request, timeout=30):
+            if "/findings/export" in request.full_url:
+                raise urllib.error.URLError("no export")
             if request.full_url.endswith("/api/tasks/task-9"):
                 return _Body(
                     {"status": "running", "findings": {"critical": 1, "high": 2, "medium": 0, "low": 3}}
@@ -353,14 +358,15 @@ class DeepScanTest(unittest.IsolatedAsyncioTestCase):
     async def test_verified_commit_dispatches_to_the_worker(self):
         os.environ["OFFSEC_WORKER_ADDRESS"] = "agent1worker"
         ctx = _Ctx()
-        ctx.storage.set("deep:agent1buyer", "scanme.nmap.org")
+        ctx.storage.set("deep:agent1buyer", "kyuto.apurvashelar.me")
         with mock.patch("bluedesk.payment.verify_fet_payment", return_value=True):
             await on_commit(ctx, "agent1buyer", _commit())
         self.assertIsInstance(ctx.sent[0][1], CompletePayment)
         self.assertEqual(ctx.sent[1][0], "agent1worker")
         request = ctx.sent[1][1]
         self.assertIsInstance(request, DeepScanRequest)
-        self.assertEqual(request.target, "scanme.nmap.org")
+        self.assertEqual(request.target, "kyuto.apurvashelar.me")
+        self.assertEqual(ctx.storage.get("deep:agent1buyer"), "")
         self.assertTrue(request.consent)
         self.assertEqual(request.requester, "agent1buyer")
         self.assertIn("payment verified, deep scan dispatched to OffSec Agent", ctx.sent[2][1].content[0].text)
@@ -437,8 +443,12 @@ class DeepScanTest(unittest.IsolatedAsyncioTestCase):
                 return _Body({"status": "running", "findings": {"critical": 0, "high": 1, "medium": 0, "low": 0}})
             return _Body({"items": [{"title": "open-port", "severity": "low"}]})
 
+        session = Session()
+        session.deep_task_id = "task-9"
         with mock.patch("bluedesk.logic.urllib.request.urlopen", side_effect=urlopen):
-            text, done = handle_text(Session(), "scan findings task-9")
+            text, done = handle_text(session, "scan findings task-9")
+            refused, _done = handle_text(Session(), "scan findings task-9")
+        self.assertIn("not one this chat paid for", refused)
         self.assertTrue(done)
         self.assertIn("status running", text)
         self.assertIn("open-port", text)
@@ -446,14 +456,65 @@ class DeepScanTest(unittest.IsolatedAsyncioTestCase):
     def test_two_message_consent_can_request_payment(self):
         os.environ["OFFSEC_WORKER_ADDRESS"] = "agent1worker"
         session = Session()
-        text, done = handle_text(session, "deep scan scanme.nmap.org")
+        text, done = handle_text(session, "deep scan kyuto.apurvashelar.me")
         self.assertIn("refused", text.lower())
         self.assertFalse(done)
         text, done = handle_text(session, CONSENT)
         self.assertEqual(session.deep_action, "request_payment")
-        self.assertEqual(session.pending_deep, "scanme.nmap.org")
+        self.assertEqual(session.pending_deep, "kyuto.apurvashelar.me")
         self.assertFalse(done)
-        self.assertIn("scanme.nmap.org", text)
+        self.assertIn("kyuto.apurvashelar.me", text)
+
+    def test_deep_scan_refuses_scanme(self):
+        os.environ["OFFSEC_WORKER_ADDRESS"] = "agent1worker"
+        session = Session()
+        text, done = handle_text(session, f"deep scan scanme.nmap.org {CONSENT}")
+        self.assertIn("not on the allowlist", text)
+        self.assertTrue(done)
+        self.assertEqual(session.deep_action, "")
+
+    def test_scan_status_is_per_sender(self):
+        session = Session()
+        session.deep_task_id = "task-9"
+        session.deep_task_status = "started"
+        text, done = handle_text(session, "scan status")
+        self.assertTrue(done)
+        self.assertIn("task-9", text)
+        self.assertIn("started", text)
+        other, _done = handle_text(Session(), "scan status")
+        self.assertIn("no deep scan", other)
+
+    async def test_same_tx_hash_dispatches_once(self):
+        os.environ["OFFSEC_WORKER_ADDRESS"] = "agent1worker"
+        ctx = _Ctx()
+        ctx.storage.set("deep:agent1buyer", "kyuto.apurvashelar.me")
+        with mock.patch("bluedesk.payment.verify_fet_payment", return_value=True):
+            await on_commit(ctx, "agent1buyer", _commit())
+            ctx.storage.set("deep:agent1buyer", "kyuto.apurvashelar.me")
+            await on_commit(ctx, "agent1buyer", _commit())
+        requests = [msg for _dest, msg in ctx.sent if isinstance(msg, DeepScanRequest)]
+        self.assertEqual(len(requests), 1)
+
+    async def test_one_atestfet_does_not_dispatch(self):
+        os.environ["OFFSEC_WORKER_ADDRESS"] = "agent1worker"
+        set_agent_wallet(_Wallet())
+        ctx = _Ctx()
+        ctx.storage.set("deep:agent1buyer", "kyuto.apurvashelar.me")
+
+        class _Tx:
+            events = {"transfer": {"recipient": "fetch1lead", "sender": "fetch1buyer", "amount": "1atestfet"}}
+
+            def is_successful(self):
+                return True
+
+        class _Ledger:
+            def query_tx(self, _tx_id):
+                return _Tx()
+
+        with mock.patch("cosmpy.aerial.client.LedgerClient", return_value=_Ledger()):
+            await on_commit(ctx, "agent1buyer", _commit())
+        self.assertFalse(any(isinstance(msg, DeepScanRequest) for _dest, msg in ctx.sent))
+        self.assertTrue(any(isinstance(msg, CancelPayment) for _dest, msg in ctx.sent))
 
 
 if __name__ == "__main__":

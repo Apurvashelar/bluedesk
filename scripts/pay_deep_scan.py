@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 import sys
 from datetime import datetime, timezone
@@ -82,6 +83,7 @@ def main() -> None:
     @agent.on_event("startup")
     async def startup(ctx: Context):
         print(agent.wallet.address(), flush=True)
+        await asyncio.sleep(20)
         await ctx.send(lead, _chat(CHAT))
 
     @chat_proto.on_message(ChatMessage)

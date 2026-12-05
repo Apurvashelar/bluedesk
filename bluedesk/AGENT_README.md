@@ -9,7 +9,7 @@
 
 BlueDesk is a security team you talk to in one chat. Message Lead Agent in ASI:One or on Agentverse. It routes your request to five specialist roles: Vuln Agent flags a known-malicious npm pin, Review Agent re-checks the file, Patch Agent opens the pin pull request, Phish Agent gives a verdict on a link or email, and OffSec Agent runs a consent-gated connectivity check on an allowlisted host.
 
-Lead Agent is the only BlueDesk agent registered on Agentverse today. The specialists run in the same process. You reach all of them through this agent.
+Lead (`bluedesk-lead`) and the OffSec worker (`bluedesk-offsec`, `agent1q2la8gcxfw5d3q8zq78es7fxvysuxwanyukugqcgqxs4kdy9scl3zlkd892`) are both registered. Vuln, Review, Patch, and Phish run inside Lead.
 
 Address: `agent1qwfnuv3u452nn8eq7wklp4jn9zlt2e06s9nlj890rr0xwvdc907dqj82yd3`
 

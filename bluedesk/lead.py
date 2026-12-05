@@ -22,7 +22,7 @@ from uagents_core.contrib.protocols.chat import (
 from bluedesk.review import Review
 from bluedesk.phish import Phish
 from bluedesk.github_pr import EXPRESS_BASE, EXPRESS_BRANCH, express_repo
-from bluedesk.logic import ArtexError, allowlisted_host, artex_findings_report, plan_commits
+from bluedesk.logic import ArtexError, artex_findings_report, deep_scan_host, plan_commits
 from bluedesk.patch import Patch
 from bluedesk.offsec import OffSec
 from bluedesk.vuln import Vuln
@@ -56,6 +56,8 @@ class Session:
     pin_target: str = ""
     pending_deep: str = ""
     deep_action: str = ""
+    deep_task_id: str = ""
+    deep_task_status: str = ""
 
 
 _sessions: dict[str, Session] = {}
@@ -138,7 +140,8 @@ def handle_text(session: Session, text: str) -> tuple[str, bool]:
             "are still functions in this process.\n"
         )
     is_findings = lowered.startswith("scan findings")
-    is_offsec = lowered.startswith("scan") and lowered not in {"scan repo"} and not is_findings
+    is_status = lowered == "scan status"
+    is_offsec = lowered.startswith("scan") and lowered not in {"scan repo"} and not is_findings and not is_status
     is_deep = lowered.startswith("deep scan")
     is_consent = (
         bool(session.pending_scan)
@@ -212,9 +215,16 @@ def handle_text(session: Session, text: str) -> tuple[str, bool]:
         session.package = None
         trace = "\n".join(message for message, _tree in commits)
         return prefix + f"Lead Agent:\n{trace}\n{review_line}\n{pr_line}", True
+    if is_status:
+        if not session.deep_task_id:
+            return prefix + "OffSec Agent: no deep scan is stored for this chat.", True
+        shown = session.deep_task_status or "unknown"
+        return prefix + f"OffSec Agent: ARTEX task {session.deep_task_id} status {shown}.", True
     if is_findings:
         parts = raw.split(maxsplit=2)
         task_id = parts[2].strip() if len(parts) >= 3 else ""
+        if not task_id or task_id != session.deep_task_id:
+            return prefix + "OffSec Agent: refused. That ARTEX task is not one this chat paid for.", True
         try:
             _status, findings = artex_findings_report(task_id)
         except ArtexError as exc:
@@ -229,7 +239,7 @@ def handle_text(session: Session, text: str) -> tuple[str, bool]:
                 prefix + _offsec.card(target) + "\nOffSec Agent: refused until consent is present.",
                 False,
             )
-        host = allowlisted_host(target)
+        host = deep_scan_host(target)
         if not host:
             session.pending_deep = ""
             session.deep_action = ""
@@ -340,6 +350,24 @@ def register_with_agentverse() -> bool:
     return register_agent(request, AgentverseConfig(), credentials)
 
 
+def note_deep_scan(sender: str, task_id: str, status: str) -> None:
+    """Remember the last paid task for this chat sender only."""
+    session = _sessions.setdefault(sender, Session())
+    if task_id:
+        session.deep_task_id = task_id
+    if status:
+        session.deep_task_status = status
+
+
+def load_deep_scan(sender: str, session: Session, storage) -> None:
+    task_id = storage.get(f"deep_task:{sender}")
+    status = storage.get(f"deep_status:{sender}")
+    if task_id:
+        session.deep_task_id = str(task_id)
+    if status:
+        session.deep_task_status = str(status)
+
+
 async def maybe_request_deep_scan(ctx: Context, sender: str, session: Session) -> None:
     if session.deep_action != "request_payment":
         return
@@ -371,6 +399,7 @@ async def on_chat(ctx: Context, sender: str, msg: ChatMessage):
     )
     text = " ".join(item.text for item in msg.content if getattr(item, "type", None) == "text")
     session = _sessions.setdefault(sender, Session())
+    load_deep_scan(sender, session, ctx.storage)
     reply, end = handle_text(session, text)
     await maybe_request_deep_scan(ctx, sender, session)
     await ctx.send(sender, create_text_chat(reply, end_session=end))

@@ -11,10 +11,11 @@ from uagents import Agent, Context, Model, Protocol
 
 from bluedesk.logic import (
     ArtexError,
-    allowlisted_host,
+    artex_export_titles,
     artex_findings_report,
     artex_start,
     artex_terminal,
+    deep_scan_host,
 )
 
 NAME = "bluedesk-offsec"
@@ -60,18 +61,33 @@ def _schedule(coro) -> None:
     task.add_done_callback(_background.discard)
 
 
-async def _poll_findings(ctx: Context, sender: str, msg: DeepScanRequest, task_id: str) -> None:
+def _report_window_seconds() -> int:
+    raw = os.environ.get("DEEP_SCAN_REPORT_MINUTES", "20") or "20"
     try:
-        limit = int(os.environ.get("ARTEX_MAX_WAIT", "1500") or "1500")
+        minutes = int(raw)
     except ValueError:
-        limit = 1500
-    if limit < 0:
-        limit = 0
-    deadline = time.monotonic() + limit
+        minutes = 20
+    if minutes < 0:
+        minutes = 0
+    return minutes * 60
+
+
+def _with_export_titles(text: str, task_id: str) -> str:
+    titles = artex_export_titles(task_id)
+    if not titles:
+        return text
+    head = text.splitlines()[:2]
+    head.extend(f"- {title}" for title in titles[:5])
+    return "\n".join(head)
+
+
+async def _poll_findings(ctx: Context, sender: str, msg: DeepScanRequest, task_id: str) -> None:
+    deadline = time.monotonic() + _report_window_seconds()
     text = f"OffSec Agent: ARTEX task {task_id} status unknown."
     while True:
         try:
             status, text = artex_findings_report(task_id)
+            text = _with_export_titles(text, task_id)
         except ArtexError as exc:
             status = ""
             text = f"OffSec Agent: {exc}"
@@ -80,16 +96,18 @@ async def _poll_findings(ctx: Context, sender: str, msg: DeepScanRequest, task_i
         await asyncio.sleep(min(_POLL_SECONDS, max(0.0, deadline - time.monotonic())))
     try:
         await ctx.send(sender, _result(msg, text, task_id))
+        ctx.logger.info("DeepScanResult sent task %s", task_id)
     except Exception:
         ctx.logger.error("OffSec worker could not send the ARTEX result for task %s", task_id)
 
 
 @offsec_proto.on_message(DeepScanRequest, replies=DeepScanResult)
 async def on_deep_scan_request(ctx: Context, sender: str, msg: DeepScanRequest):
+    ctx.logger.info("DeepScanRequest received from %s host %s", sender, msg.target)
     if sender not in lead_addresses():
         await ctx.send(sender, _result(msg, "OffSec Agent: refused. Sender is not the Lead Agent."))
         return
-    host = allowlisted_host(msg.target)
+    host = deep_scan_host(msg.target)
     if not msg.consent or not host:
         await ctx.send(
             sender,
@@ -101,7 +119,10 @@ async def on_deep_scan_request(ctx: Context, sender: str, msg: DeepScanRequest):
     except ArtexError as exc:
         await ctx.send(sender, _result(msg, f"OffSec Agent: {exc}"))
         return
-    await ctx.send(sender, _result(msg, f"deep scan started, ARTEX task {task_id}", task_id))
+    ctx.logger.info("ARTEX task created %s", task_id)
+    started = f"OffSec Agent: ARTEX task {task_id} started on {host}. Findings will follow."
+    await ctx.send(sender, _result(msg, started, task_id))
+    ctx.logger.info("DeepScanResult sent task %s", task_id)
     _schedule(_poll_findings(ctx, sender, msg, task_id))
 
 
@@ -111,8 +132,17 @@ async def on_deep_scan_result(ctx: Context, sender: str, msg: DeepScanResult):
     if not expected or sender != expected:
         ctx.logger.warning("Ignoring DeepScanResult from %s", sender)
         return
-    from bluedesk.lead import create_text_chat
+    from bluedesk.lead import create_text_chat, note_deep_scan
 
+    status = "started" if "Findings will follow" in (msg.text or "") else ""
+    marker = " status "
+    if marker in (msg.text or ""):
+        status = msg.text.split(marker, 1)[1].split(".", 1)[0].strip() or status
+    if msg.artex_task_id:
+        note_deep_scan(msg.requester, msg.artex_task_id, status or "updated")
+        ctx.storage.set(f"deep_task:{msg.requester}", msg.artex_task_id)
+    if status:
+        ctx.storage.set(f"deep_status:{msg.requester}", status)
     await ctx.send(msg.requester, create_text_chat(msg.text))
 
 
