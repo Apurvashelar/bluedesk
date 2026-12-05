@@ -309,8 +309,53 @@ class AdapterTest(_Base):
         self.assertFalse(any(r.provider == "RDAP" for r in report.results))
 
 
+_ADAPTER_TABLE = (
+    # provider, IOC it applies to, URL substring it calls
+    ("VirusTotal", "f" * 64, "virustotal.com"),
+    ("urlscan.io", "err.example", "urlscan.io"),
+    ("AbuseIPDB", "7.7.7.7", "abuseipdb"),
+    ("AlienVault OTX", "err.example", "otx.alienvault.com"),
+    ("URLhaus", "http://err.example/x", "urlhaus-api"),
+    ("ThreatFox", "7.7.7.7", "threatfox-api"),
+    ("MalwareBazaar", "f" * 64, "mb-api"),
+    ("Google Safe Browsing", "http://err.example/x", "safebrowsing"),
+    ("OSV.dev", "pkg@1.0.0", "api.osv.dev"),
+    ("RDAP", "err.example", "rdap.org"),
+)
+
+
+class AdapterTableTest(_Base):
+    def test_every_adapter_error_path(self):
+        for provider, ioc, needle in _ADAPTER_TABLE:
+            with self.subTest(provider=provider):
+                src._reset_state()
+                self.route({needle: _http_error(500)})
+                result = _only(enrich_one(ioc), provider)
+                self.assertEqual((result.status, result.called), ("error", True))
+
+    def test_threatfox_ip_uses_wildcard_search(self):
+        router = self.route({"threatfox-api": {"query_status": "no_result"}})
+        enrich_one("7.7.7.7")
+        body = json.loads(next(r for r in router.calls if "threatfox" in r.full_url).data.decode())
+        self.assertFalse(body["exact_match"])
+
+
 class NoKeyTest(_Base):
     keys = _NO_KEYS
+
+    def test_every_keyed_provider_no_key(self):
+        keyed = [row for row in _ADAPTER_TABLE if row[0] not in ("urlscan.io", "OSV.dev", "RDAP")]
+        for provider, ioc, needle in keyed:
+            with self.subTest(provider=provider):
+                src._reset_state()
+                router = self.route({"urlscan.io": {"results": []}, "rdap.org": _http_error(404)})
+                report = enrich_one(ioc)
+                result = _only(report, provider)
+                self.assertEqual((result.status, result.called), ("no_key", False))
+                self.assertFalse(any(needle in url for url in router.hosts()))
+                consulted = next(line for line in format_intel(report).splitlines()
+                                 if line.startswith("Sources consulted:"))
+                self.assertNotIn(provider, consulted)
 
     def test_no_key_providers_are_not_called_or_consulted(self):
         router = self.route({"urlscan.io": {"results": []}, "rdap.org": _http_error(404)})

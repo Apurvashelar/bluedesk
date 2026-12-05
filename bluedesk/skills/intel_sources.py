@@ -440,7 +440,9 @@ def _urlhaus(kind: str, value: str, key: str, timeout: float) -> SourceResult:
 def _threatfox(kind: str, value: str, key: str, timeout: float) -> SourceResult:
     name = "ThreatFox"
     term = _host_of(kind, value) if kind == "email" else value
-    body = json.dumps({"query": "search_ioc", "search_term": term, "exact_match": True}).encode()
+    # ThreatFox stores IPs as ip:port, so an IP needs the default wildcard search.
+    exact = kind not in ("ipv4", "ipv6")
+    body = json.dumps({"query": "search_ioc", "search_term": term, "exact_match": exact}).encode()
     payload = _dict(_http("https://threatfox-api.abuse.ch/api/v1/", timeout=timeout, data=body, method="POST",
                           headers={"Auth-Key": key, "Content-Type": "application/json"}))
     status = payload.get("query_status")
