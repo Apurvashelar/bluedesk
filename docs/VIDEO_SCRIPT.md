@@ -1,6 +1,6 @@
 # BlueDesk demo video script 🎬
 
-The full cut runs about 5 minutes. The short cut runs about 4 minutes: skip every row marked ✂️.
+The full cut runs about 5 minutes 20 seconds. The short cut runs about 4 minutes 40 seconds: skip every row marked ✂️. To get near 4 minutes, also skip story C and trim slide 4.
 
 Open [demo/index.html](../demo/index.html) for the slides and [demo/runbook.html](../demo/runbook.html) for setup, commands and fixes. Every ASI:One prompt is in the runbook with a copy button.
 
