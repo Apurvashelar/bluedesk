@@ -76,6 +76,27 @@ def _build() -> Agent:
     )
 
 
+async def _connect_mailbox(ctx: Context) -> None:
+    """Connect this agent's Agentverse mailbox with AGENTVERSE_API_KEY, if set. Never prints the key."""
+    key = os.environ.get("AGENTVERSE_API_KEY", "").strip()
+    if not key:
+        return
+    import json
+    import urllib.request
+
+    port = int(os.environ.get("BUYER_PORT", "8093"))
+    body = json.dumps({"user_token": key, "agent_type": "mailbox"}).encode()
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{port}/connect", data=body, headers={"Content-Type": "application/json"}, method="POST"
+    )
+    try:
+        await asyncio.sleep(2)
+        status = await asyncio.to_thread(lambda: urllib.request.urlopen(request, timeout=30).status)
+        _log(f"mailbox connect HTTP {status}")
+    except Exception as exc:
+        _log(f"mailbox connect failed: {type(exc).__name__}")
+
+
 def _transfer(wallet, recipient: str, amount_fet: str) -> str:
     from cosmpy.aerial.client import LedgerClient, NetworkConfig
     from cosmpy.crypto.address import Address
@@ -125,6 +146,7 @@ def parse_args(argv: list[str] | None = None, default_message: str = DEEP_SCAN_M
     parser.add_argument("--done-regex", default=None, help="Exit 0 after a chat message (received after payment) matches this regex.")
     parser.add_argument("--print-wallet", action="store_true", help="Print the buyer FET wallet and exit.")
     parser.add_argument("--listen", action="store_true", help="Only listen; do not send a chat message.")
+    parser.add_argument("--free", action="store_true", help="Free command: the done regex counts without a payment.")
     args = parser.parse_args(argv)
     if args.message is None and args.message_file is None:
         args.message = default_message
@@ -162,6 +184,7 @@ def main(argv: list[str] | None = None, default_message: str = DEEP_SCAN_MESSAGE
         if listen:
             _log("buyer listening")
             return
+        await _connect_mailbox(ctx)
         await asyncio.sleep(MAILBOX_WAIT_SECONDS)
         first_line = message.splitlines()[0] if message else ""
         _log(f"sending ChatMessage ({len(message)} chars): {first_line[:120]}")
@@ -178,7 +201,7 @@ def main(argv: list[str] | None = None, default_message: str = DEEP_SCAN_MESSAGE
         lowered = text.lower()
         if "dispatched" in lowered:
             _state["dispatched"] = True
-        if (_state["paid"] or listen) and is_done(text, done_regex):
+        if (_state["paid"] or listen or args.free) and is_done(text, done_regex):
             _log("final message received")
             os._exit(0)
         if not listen and not _state["dispatched"] and any(
