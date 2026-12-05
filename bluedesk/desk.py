@@ -22,7 +22,7 @@ from bluedesk.gate import Gate
 from bluedesk.intel import Intel
 from bluedesk.logic import plan_commits
 from bluedesk.patchman import PatchMan
-from bluedesk.probe import Probe
+from bluedesk.breakman import Breakman
 from bluedesk.zerodon import Zerodon
 
 NAME = "Desk"
@@ -33,7 +33,7 @@ REPO_FIXTURE = ROOT / "tests" / "fixtures" / "react-fe-exam" / ".vscode" / "task
 EMAIL_FIXTURE = ROOT / "tests" / "fixtures" / "verify-account.eml"
 GREETING = (
     "Desk here. Zerodon checks the npm pins, Gate re-checks them, PatchMan opens the pull request, "
-    "Intel reads a link or the report inbox, and Probe scans only an allowlisted host after consent. "
+    "Intel reads a link or the report inbox, and Breakman scans only an allowlisted host after consent. "
     "Say 'scan repo' for the static tasks.json check, or 'check email' for the phishing fixture."
 )
 
@@ -42,7 +42,7 @@ _zerodon = Zerodon()
 _gate = Gate()
 _patch = PatchMan()
 _intel = Intel()
-_probe = Probe()
+_breakman = Breakman()
 
 
 @dataclass
@@ -72,7 +72,7 @@ def handle_text(session: Session, text: str) -> tuple[str, bool]:
     prefix = ""
     if not inprocess():
         prefix = (
-            "Desk: DEMO_INPROCESS=0, but Zerodon, Gate, PatchMan, Intel, and Probe "
+            "Desk: DEMO_INPROCESS=0, but Zerodon, Gate, PatchMan, Intel, and Breakman "
             "are still functions in this process.\n"
         )
     if lowered in {"hi", "hello", "start", "help"}:
@@ -120,9 +120,9 @@ def handle_text(session: Session, text: str) -> tuple[str, bool]:
             target = raw.split(maxsplit=1)[1] if " " in raw else ""
             session.pending_scan = target
         if "i am authorized to test this target" not in lowered:
-            return prefix + _probe.card(target), False
+            return prefix + _breakman.card(target), False
         session.pending_scan = ""
-        return prefix + _probe.report(target, raw), True
+        return prefix + _breakman.report(target, raw), True
     if "http://" in lowered or "https://" in lowered:
         return prefix + _intel.report(raw), True
     return prefix + GREETING, False

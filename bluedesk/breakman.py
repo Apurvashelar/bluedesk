@@ -1,14 +1,14 @@
-"""Probe: consent and an allowlist before any connection."""
+"""Breakman: consent and an allowlist before any connection."""
 
 from __future__ import annotations
 
 from bluedesk.logic import ScanReport, scan_target
 
-NAME = "Probe"
+NAME = "Breakman"
 CONSENT = "I am authorized to test this target"
 
 
-class Probe:
+class Breakman:
     name = NAME
 
     def card(self, target: str) -> str:

@@ -1,6 +1,6 @@
 # BlueDesk
 
-Desk is a Fetch.ai mailbox agent. Zerodon pins known-malicious npm versions, Gate checks the file again, PatchMan opens the pull request, Intel checks links, and Probe scans only an allowlisted host after consent. The work runs in one process (`DEMO_INPROCESS=1`).
+Desk is a Fetch.ai mailbox agent. Zerodon pins known-malicious npm versions, Gate checks the file again, PatchMan opens the pull request, Intel checks links, and Breakman scans only an allowlisted host after consent. The work runs in one process (`DEMO_INPROCESS=1`).
 
 ## Run the pin check
 
@@ -38,7 +38,7 @@ Leave that process running. Open the Agentverse Inspector link it prints and con
 
 `python3 -m bluedesk.bureau` starts the same Desk process.
 
-PatchMan's default `GITHUB_REPO` is `Apurvashelar/kyuto-prod`. Set the variable only to point the pin pull request somewhere else. Probe treats `kyuto-prod` as that owner-owned target and does not connect to it. `scanme.nmap.org` stays the only connectivity allowlist.
+PatchMan's default `GITHUB_REPO` is `Apurvashelar/kyuto-prod`. Set the variable only to point the pin pull request somewhere else. Breakman treats `kyuto-prod` as that owner-owned target and does not connect to it. `scanme.nmap.org` stays the only connectivity allowlist.
 
 ## Secrets Desk does not have yet
 
@@ -49,7 +49,7 @@ PatchMan's default `GITHUB_REPO` is `Apurvashelar/kyuto-prod`. Set the variable 
 | `GMAIL_ADDRESS` and `GMAIL_APP_PASSWORD` | Intel inbox | `python3 -m bluedesk.intel` exits with that message. Chat link checks still work. |
 | `VIRUSTOTAL_API_KEY` | Intel | The reply says VirusTotal Public API was not called. |
 | `URLSCAN_API_KEY` | Intel | The reply says urlscan.io was not called. |
-| `BLUEDESK_JUICE_SHOP` | Probe | Optional host you own, for a baseline. scanme.nmap.org stays connectivity-only. The authorized owner-owned target is `kyuto-prod`. |
+| `BLUEDESK_JUICE_SHOP` | Breakman | Optional host you own, for a baseline. scanme.nmap.org stays connectivity-only. The authorized owner-owned target is `kyuto-prod`. |
 | A funded Dorado wallet | Intel deep scan | The payment card can be sent, but verification stays false at 0 FET. |
 
 What was adapted from the Fetch examples and the market notes is in [docs/SKILLS.md](docs/SKILLS.md). The earlier build plan is in [docs/PLAN_FINAL.md](docs/PLAN_FINAL.md).

@@ -12,7 +12,7 @@ from bluedesk.gate import Gate  # noqa: E402
 from bluedesk.intel import Intel  # noqa: E402
 from bluedesk.patchman import PatchMan  # noqa: E402
 from bluedesk.payment import build_request  # noqa: E402
-from bluedesk.probe import Probe  # noqa: E402
+from bluedesk.breakman import Breakman  # noqa: E402
 from bluedesk.zerodon import Zerodon  # noqa: E402
 from bluedesk.github_pr import GitHubConfigError, config  # noqa: E402
 
@@ -20,11 +20,11 @@ from bluedesk.github_pr import GitHubConfigError, config  # noqa: E402
 class DeskPathTest(unittest.TestCase):
     def test_locked_names(self):
         self.assertEqual(
-            [NAME, Zerodon.name, PatchMan.name, Gate.name, Intel.name, Probe.name],
-            ["Desk", "Zerodon", "PatchMan", "Gate", "Intel", "Probe"],
+            [NAME, Zerodon.name, PatchMan.name, Gate.name, Intel.name, Breakman.name],
+            ["Desk", "Zerodon", "PatchMan", "Gate", "Intel", "Breakman"],
         )
         self.assertIn("Zerodon", GREETING)
-        self.assertIn("Probe", GREETING)
+        self.assertIn("Breakman", GREETING)
 
     def test_express_chat_flags_debug_and_leaves_chalk_alone(self):
         session = Session()
@@ -60,17 +60,17 @@ class DeskPathTest(unittest.TestCase):
         self.assertIn("urlscan.io: not called", text)
         self.assertTrue(done)
 
-    def test_probe_refuses_a_host_outside_the_allowlist(self):
+    def test_breakman_refuses_a_host_outside_the_allowlist(self):
         session = Session()
         text, done = handle_text(session, "scan example.com")
-        self.assertIn("Probe", text)
+        self.assertIn("Breakman", text)
         self.assertFalse(done)
         text, done = handle_text(session, "I am authorized to test this target")
         self.assertIn("refused", text)
         self.assertIn("No connection was opened", text)
         self.assertTrue(done)
 
-    def test_probe_acks_owner_owned_kyuto_prod_without_a_connection(self):
+    def test_breakman_acks_owner_owned_kyuto_prod_without_a_connection(self):
         session = Session()
         text, done = handle_text(session, "scan kyuto-prod")
         self.assertIn("Apurvashelar/kyuto-prod", text)
