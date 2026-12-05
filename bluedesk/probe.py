@@ -1,0 +1,37 @@
+"""Probe: consent and an allowlist before any connection."""
+
+from __future__ import annotations
+
+from bluedesk.logic import ScanReport, scan_target
+
+NAME = "Probe"
+CONSENT = "I am authorized to test this target"
+
+
+class Probe:
+    name = NAME
+
+    def card(self, target: str) -> str:
+        shown = target or "(none yet)"
+        return (
+            f"{self.name}: authorized testing only.\n"
+            f"Target: {shown}\n"
+            "Allowlist: scanme.nmap.org (connectivity only). "
+            "Owner-owned authorized target: Apurvashelar/kyuto-prod (no socket). "
+            "BLUEDESK_JUICE_SHOP is ZAP baseline or nuclei info/low, if installed.\n"
+            f"Reply with the target and this sentence: {CONSENT}"
+        )
+
+    def run(self, target: str, consent: str) -> ScanReport:
+        return scan_target(target, consent)
+
+    def report(self, target: str, consent: str) -> str:
+        result = self.run(target, consent)
+        lines = [f"{self.name}: {result.status}. {result.summary}", result.disclaimer]
+        lines.extend(f"- {line}" for line in result.evidence)
+        for finding in result.findings:
+            lines.append(
+                f"Finding: {finding.type} ({finding.severity}). {finding.description} "
+                f"Fix: {finding.suggested_fix}"
+            )
+        return "\n".join(lines)

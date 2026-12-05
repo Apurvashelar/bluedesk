@@ -1,0 +1,183 @@
+"""Desk: the mailbox agent. Other names are called in-process unless you split them later."""
+
+from __future__ import annotations
+
+import json
+import os
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from uuid import uuid4
+
+from uagents import Agent, Context, Protocol
+from uagents_core.contrib.protocols.chat import (
+    ChatAcknowledgement,
+    ChatMessage,
+    EndSessionContent,
+    TextContent,
+    chat_protocol_spec,
+)
+
+from bluedesk.gate import Gate
+from bluedesk.intel import Intel
+from bluedesk.logic import plan_commits
+from bluedesk.patchman import PatchMan
+from bluedesk.probe import Probe
+from bluedesk.zerodon import Zerodon
+
+NAME = "Desk"
+ROOT = Path(__file__).resolve().parents[1]
+FIXTURE = ROOT / "fixtures" / "package.json"
+EXPRESS_FIXTURE = ROOT / "fixtures" / "express-compromised" / "package.json"
+REPO_FIXTURE = ROOT / "tests" / "fixtures" / "react-fe-exam" / ".vscode" / "tasks.json"
+EMAIL_FIXTURE = ROOT / "tests" / "fixtures" / "verify-account.eml"
+GREETING = (
+    "Desk here. Zerodon checks the npm pins, Gate re-checks them, PatchMan opens the pull request, "
+    "Intel reads a link or the report inbox, and Probe scans only an allowlisted host after consent. "
+    "Say 'scan repo' for the static tasks.json check, or 'check email' for the phishing fixture."
+)
+
+chat_proto = Protocol(spec=chat_protocol_spec)
+_zerodon = Zerodon()
+_gate = Gate()
+_patch = PatchMan()
+_intel = Intel()
+_probe = Probe()
+
+
+@dataclass
+class Session:
+    package: dict | None = None
+    stage: str = "idle"
+    pending_scan: str = ""
+
+
+_sessions: dict[str, Session] = {}
+
+
+def inprocess() -> bool:
+    return os.environ.get("DEMO_INPROCESS", "1") != "0"
+
+
+def create_text_chat(text: str, end_session: bool = False) -> ChatMessage:
+    content: list = [TextContent(type="text", text=text)]
+    if end_session:
+        content.append(EndSessionContent(type="end-session"))
+    return ChatMessage(timestamp=datetime.now(timezone.utc), msg_id=uuid4(), content=content)
+
+
+def handle_text(session: Session, text: str) -> tuple[str, bool]:
+    raw = (text or "").strip()
+    lowered = raw.lower()
+    prefix = ""
+    if not inprocess():
+        prefix = (
+            "Desk: DEMO_INPROCESS=0, but Zerodon, Gate, PatchMan, Intel, and Probe "
+            "are still functions in this process.\n"
+        )
+    if lowered in {"hi", "hello", "start", "help"}:
+        return prefix + GREETING, False
+    if lowered == "ping":
+        return prefix + "Desk: pong", True
+    if lowered in {"scan repo", "check repo"}:
+        files = {".vscode/tasks.json": REPO_FIXTURE.read_text()}
+        return prefix + _zerodon.report_source(files), True
+    if "email" in lowered and "check" in lowered:
+        return prefix + _intel.report_email(EMAIL_FIXTURE.read_text()), True
+    if lowered in {"check express", "check express fixture"}:
+        session.package = json.loads(EXPRESS_FIXTURE.read_text())
+        session.stage = "await_yes"
+        return (
+            prefix
+            + "Desk: asking Zerodon about the Express fork.\n"
+            + _zerodon.report(session.package)
+            + "\nReply yes and PatchMan will pin debug to 4.4.1. Gate re-checks after the pin.",
+            False,
+        )
+    if "check" in lowered and ("fixture" in lowered or "package" in lowered):
+        session.package = json.loads(FIXTURE.read_text())
+        session.stage = "await_yes"
+        return (
+            prefix
+            + "Desk: asking Zerodon.\n"
+            + _zerodon.report(session.package)
+            + "\nReply yes and PatchMan will open the pull request. Gate runs between the two commits.",
+            False,
+        )
+    if lowered == "yes" and session.stage == "await_yes" and session.package is not None:
+        commits = plan_commits(session.package)
+        first_tree = commits[0][1] if commits else session.package
+        gate_line = _gate.report(first_tree)
+        pr_line = _patch.open_pr(session.package)
+        session.stage = "idle"
+        trace = "\n".join(message for message, _tree in commits)
+        return prefix + f"Desk:\n{trace}\n{gate_line}\n{pr_line}", True
+    if lowered.startswith("deep scan"):
+        return prefix + _intel.deep_scan_notice(), False
+    if lowered.startswith("scan") or session.pending_scan:
+        target = session.pending_scan
+        if lowered.startswith("scan"):
+            target = raw.split(maxsplit=1)[1] if " " in raw else ""
+            session.pending_scan = target
+        if "i am authorized to test this target" not in lowered:
+            return prefix + _probe.card(target), False
+        session.pending_scan = ""
+        return prefix + _probe.report(target, raw), True
+    if "http://" in lowered or "https://" in lowered:
+        return prefix + _intel.report(raw), True
+    return prefix + GREETING, False
+
+
+def build_agent() -> Agent:
+    return Agent(
+        name=NAME,
+        seed=os.environ.get("BLUEDESK_SEED", "desk-demo-seed-change-me"),
+        port=int(os.environ.get("BLUEDESK_PORT", "8091")),
+        mailbox=True,
+        publish_agent_details=True,
+        network="testnet",
+        readme_path=str(ROOT / "bluedesk" / "AGENT_README.md"),
+        description=GREETING,
+    )
+
+
+def register(agent: Agent) -> None:
+    from bluedesk.payment import payment_proto
+
+    agent.include(chat_proto, publish_manifest=True)
+    agent.include(payment_proto, publish_manifest=True)
+
+
+@chat_proto.on_message(ChatMessage)
+async def on_chat(ctx: Context, sender: str, msg: ChatMessage):
+    await ctx.send(
+        sender,
+        ChatAcknowledgement(timestamp=datetime.now(timezone.utc), acknowledged_msg_id=msg.msg_id),
+    )
+    text = " ".join(item.text for item in msg.content if getattr(item, "type", None) == "text")
+    if text.lower().startswith("deep scan"):
+        from bluedesk.payment import request_payment
+
+        url = text.split(maxsplit=2)[-1] if " " in text else ""
+        ctx.storage.set(f"deep:{sender}", url)
+        await request_payment(ctx, sender)
+    reply, end = handle_text(_sessions.setdefault(sender, Session()), text)
+    await ctx.send(sender, create_text_chat(reply, end_session=end))
+
+
+@chat_proto.on_message(ChatAcknowledgement)
+async def on_ack(ctx: Context, sender: str, msg: ChatAcknowledgement):
+    return
+
+
+def main() -> None:
+    from bluedesk.payment import set_agent_wallet
+
+    agent = build_agent()
+    register(agent)
+    set_agent_wallet(agent.wallet)
+    agent.run()
+
+
+if __name__ == "__main__":
+    main()

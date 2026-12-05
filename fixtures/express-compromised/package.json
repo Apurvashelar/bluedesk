@@ -1,0 +1,11 @@
+{
+  "name": "express-demo-fork",
+  "private": true,
+  "description": "Thin Express 5.3.0 demo whose debug pin is the September 2025 compromised release. Do not npm install.",
+  "dependencies": {
+    "express": "5.3.0",
+    "accepts": "^2.0.0",
+    "cookie": "^0.7.1",
+    "debug": "4.4.2"
+  }
+}

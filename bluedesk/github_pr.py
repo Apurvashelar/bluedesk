@@ -1,0 +1,158 @@
+"""PatchMan's GitHub REST calls. Token comes from the environment.
+
+The default repo is the owner-owned Apurvashelar/kyuto-prod. GITHUB_REPO overrides it.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import os
+import urllib.error
+import urllib.request
+
+from bluedesk.logic import plan_commits
+
+API = "https://api.github.com"
+BRANCH = "bluedesk/pin"
+DEFAULT_REPO = "Apurvashelar/kyuto-prod"
+
+
+class GitHubConfigError(RuntimeError):
+    pass
+
+
+class GitHubError(RuntimeError):
+    pass
+
+
+def config() -> tuple[str, str, str]:
+    token = os.environ.get("GITHUB_TOKEN", "").strip()
+    raw = os.environ.get("GITHUB_REPO")
+    repo = (DEFAULT_REPO if raw is None else raw).strip().removesuffix(".git")
+    if repo.startswith("https://github.com/"):
+        repo = repo.removeprefix("https://github.com/")
+    if not token or repo.count("/") != 1:
+        raise GitHubConfigError(
+            "Set GITHUB_TOKEN and GITHUB_REPO=OWNER/REPO. "
+            f"Default repo is {DEFAULT_REPO}."
+        )
+    owner, name = repo.split("/", 1)
+    return token, owner, name
+
+
+def open_pin_pr(package_json: dict | None = None) -> str:
+    """Read package.json from GITHUB_REPO, pin it, and open the pull request."""
+    token, owner, name = config()
+    repo = _request("GET", f"/repos/{owner}/{name}", token)
+    base = repo["default_branch"]
+    ref = _request("GET", f"/repos/{owner}/{name}/git/ref/heads/{base}", token)
+    base_sha = ref["object"]["sha"]
+    remote, file_sha = _read_package(token, owner, name, base)
+    source = remote if remote is not None else package_json
+    if source is None:
+        raise GitHubError("package.json is missing and no local file was passed.")
+    commits = plan_commits(source)
+    if not commits:
+        raise GitHubError("Nothing to pin.")
+    _ensure_branch(token, owner, name, base_sha)
+    for message, tree in commits:
+        file_sha = _put_package(token, owner, name, message, tree, file_sha)
+    body = (
+        "PatchMan opened this from Zerodon's pins. Gate re-checked before the second commit.\n\n"
+        + "\n".join(f"- {message}" for message, _ in commits)
+        + "\n\nDo not npm install this tree. Clear the npm cache from a clean machine "
+        "and rotate tokens the bad release could have read."
+    )
+    try:
+        pull = _request(
+            "POST",
+            f"/repos/{owner}/{name}/pulls",
+            token,
+            {
+                "title": "Pin chalk 5.6.1 and debug 4.4.2",
+                "head": BRANCH,
+                "base": base,
+                "body": body,
+            },
+        )
+    except GitHubError:
+        pulls = _request(
+            "GET",
+            f"/repos/{owner}/{name}/pulls?head={owner}:{BRANCH}&state=open",
+            token,
+        )
+        if not pulls:
+            raise
+        pull = pulls[0]
+        _request(
+            "POST",
+            f"/repos/{owner}/{name}/issues/{pull['number']}/comments",
+            token,
+            {"body": body},
+        )
+    return pull["html_url"]
+
+
+def _ensure_branch(token: str, owner: str, name: str, sha: str) -> None:
+    try:
+        _request(
+            "POST",
+            f"/repos/{owner}/{name}/git/refs",
+            token,
+            {"ref": f"refs/heads/{BRANCH}", "sha": sha},
+        )
+    except GitHubError as exc:
+        if "422" not in str(exc):
+            raise
+
+
+def _read_package(token: str, owner: str, name: str, ref: str) -> tuple[dict | None, str | None]:
+    try:
+        payload = _request(
+            "GET",
+            f"/repos/{owner}/{name}/contents/package.json?ref={ref}",
+            token,
+        )
+    except GitHubError as exc:
+        if "404" in str(exc):
+            return None, None
+        raise
+    raw = base64.b64decode(payload["content"]).decode()
+    return json.loads(raw), payload["sha"]
+
+
+def _put_package(token: str, owner: str, name: str, message: str, tree: dict, file_sha: str | None) -> str:
+    encoded = base64.b64encode((json.dumps(tree, indent=2) + "\n").encode()).decode()
+    body: dict[str, str] = {
+        "message": message,
+        "content": encoded,
+        "branch": BRANCH,
+    }
+    if file_sha:
+        body["sha"] = file_sha
+    updated = _request("PUT", f"/repos/{owner}/{name}/contents/package.json", token, body)
+    return updated["content"]["sha"]
+
+
+def _request(method: str, path: str, token: str, body: dict | None = None):
+    data = None if body is None else json.dumps(body).encode()
+    request = urllib.request.Request(
+        API + path,
+        data=data,
+        method=method,
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "User-Agent": "bluedesk-patchman",
+            "Content-Type": "application/json",
+        },
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=20) as response:
+            raw = response.read().decode()
+            return json.loads(raw) if raw else {}
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode()[:400]
+        raise GitHubError(f"{method} {path} -> {exc.code} {detail}") from exc

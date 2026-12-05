@@ -1,0 +1,9 @@
+From: "Account Security" <security@paypa1.com>
+To: employee@example.com
+Subject: Verify your account
+Date: Sat, 5 Dec 2026 09:00:00 +0000
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+
+We noticed a new sign-in. Verify your account within 30 minutes or it will be locked:
+http://testsafebrowsing.appspot.com/s/phishing.html
