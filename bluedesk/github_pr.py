@@ -16,6 +16,7 @@ from bluedesk.logic import plan_commits
 
 API = "https://api.github.com"
 BRANCH = "bluedesk/pin"
+REMEDIATION_BRANCH = "bluedesk/npm-remediation"
 DEFAULT_REPO = "Apurvashelar/kyuto-prod"
 DEFAULT_EXPRESS_REPO = "Apurvashelar/express"
 EXPRESS_BRANCH = "bluedesk/pin-debug"
@@ -183,13 +184,14 @@ def _request(method: str, path: str, token: str, body: dict | None = None):
         data=data,
         method=method,
         headers={
-            "Authorization": f"Bearer {token}",
             "Accept": "application/vnd.github+json",
             "X-GitHub-Api-Version": "2022-11-28",
             "User-Agent": "bluedesk-patch",
             "Content-Type": "application/json",
         },
     )
+    if token:
+        request.add_header("Authorization", f"Bearer {token}")
     try:
         with urllib.request.urlopen(request, timeout=20) as response:
             raw = response.read().decode()
@@ -197,3 +199,85 @@ def _request(method: str, path: str, token: str, body: dict | None = None):
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode()[:400]
         raise GitHubError(f"{method} {path} -> {exc.code} {detail}") from exc
+
+
+# ---------------------------------------------------------------------------
+# Helpers for the remediation PR (Patch Agent) and the PR review (Review Agent).
+# All of them go through _request so tests patch one function.
+
+
+def env_token() -> str:
+    return os.environ.get("GITHUB_TOKEN", "").strip()
+
+
+def split_repo(repo: str | None) -> tuple[str, str]:
+    raw = repo or os.environ.get("GITHUB_REPO") or DEFAULT_REPO
+    full = _normalize_repo(raw)
+    if full.count("/") != 1 or not all(full.split("/")):
+        raise GitHubConfigError(f"Repo must look like OWNER/REPO, got {raw!r}.")
+    owner, name = full.split("/", 1)
+    return owner, name
+
+
+def read_file(token: str, owner: str, name: str, path: str, ref: str) -> tuple[str | None, str | None]:
+    """(text, blob sha) of a file at ref, or (None, None) when it does not exist."""
+    try:
+        payload = _request(
+            "GET", f"/repos/{owner}/{name}/contents/{quote(path)}?ref={quote(ref, safe='')}", token
+        )
+    except GitHubError as exc:
+        if "-> 404" in str(exc):
+            return None, None
+        raise
+    if not isinstance(payload, dict) or "content" not in payload:
+        return None, None
+    return base64.b64decode(payload["content"]).decode(), payload.get("sha")
+
+
+def read_json(token: str, owner: str, name: str, path: str, ref: str) -> tuple[dict | None, str | None, str | None]:
+    text, sha = read_file(token, owner, name, path, ref)
+    if text is None:
+        return None, None, None
+    try:
+        data = json.loads(text)
+    except ValueError as exc:
+        raise GitHubError(f"{path} at {ref} is not valid JSON: {exc}") from exc
+    return (data if isinstance(data, dict) else None), sha, text
+
+
+def put_file(token: str, owner: str, name: str, path: str, text: str, message: str, branch: str, sha: str | None) -> None:
+    body: dict[str, str] = {
+        "message": message,
+        "content": base64.b64encode(text.encode()).decode(),
+        "branch": branch,
+    }
+    if sha:
+        body["sha"] = sha
+    _request("PUT", f"/repos/{owner}/{name}/contents/{quote(path)}", token, body)
+
+
+def branch_sha(token: str, owner: str, name: str, branch: str) -> str | None:
+    try:
+        ref = _request("GET", f"/repos/{owner}/{name}/git/ref/heads/{quote(branch)}", token)
+    except GitHubError as exc:
+        if "-> 404" in str(exc):
+            return None
+        raise
+    return (ref.get("object") or {}).get("sha") if isinstance(ref, dict) else None
+
+
+def create_or_reset_branch(token: str, owner: str, name: str, branch: str, sha: str, exists: bool) -> None:
+    if exists:
+        _request(
+            "PATCH", f"/repos/{owner}/{name}/git/refs/heads/{quote(branch)}", token, {"sha": sha, "force": True}
+        )
+    else:
+        _request("POST", f"/repos/{owner}/{name}/git/refs", token, {"ref": f"refs/heads/{branch}", "sha": sha})
+
+
+def open_pull_for(token: str, owner: str, name: str, branch: str) -> dict | None:
+    head = quote(f"{owner}:{branch}", safe="")
+    pulls = _request("GET", f"/repos/{owner}/{name}/pulls?head={head}&state=open", token)
+    if isinstance(pulls, list) and pulls and isinstance(pulls[0], dict):
+        return pulls[0]
+    return None
