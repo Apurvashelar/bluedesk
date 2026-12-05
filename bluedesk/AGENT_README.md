@@ -1,16 +1,143 @@
-# Lead Agent
-
 ![tag:innovationlab](https://img.shields.io/badge/innovationlab-3D8BD3)
 ![tag:hackathon](https://img.shields.io/badge/hackathon-5F43F1)
+![tag:security](https://img.shields.io/badge/security-1F4E79)
+![tag:supply-chain](https://img.shields.io/badge/supply_chain-0F766E)
+![tag:phishing](https://img.shields.io/badge/phishing-B45309)
+![tag:npm](https://img.shields.io/badge/npm-CB3837)
 
-Agent address: `agent1qwfnuv3u452nn8eq7wklp4jn9zlt2e06s9nlj890rr0xwvdc907dqj82yd3`
+# BlueDesk Lead Agent
+
+BlueDesk is a security team you talk to in one chat. Message Lead Agent in ASI:One or on Agentverse. It routes your request to five specialist roles: Vuln Agent flags a known-malicious npm pin, Review Agent re-checks the file, Patch Agent opens the pin pull request, Phish Agent gives a verdict on a link or email, and OffSec Agent runs a consent-gated connectivity check on an allowlisted host.
+
+Lead Agent is the only BlueDesk agent registered on Agentverse today. The specialists run in the same process. You reach all of them through this agent.
+
+Address: `agent1qwfnuv3u452nn8eq7wklp4jn9zlt2e06s9nlj890rr0xwvdc907dqj82yd3`
+
 Agentverse profile: https://agentverse.ai/agents/details/agent1qwfnuv3u452nn8eq7wklp4jn9zlt2e06s9nlj890rr0xwvdc907dqj82yd3/profile
-Hosted endpoint: https://bluedesk-lead.onrender.com/submit (Render free tier)
 
-Lead Agent is the agent you message. Vuln Agent pins known-malicious npm releases, Review Agent checks the file again, Patch Agent opens the pull request, Phish Agent checks links, and OffSec Agent scans only an allowlisted host after you attest you are allowed to test it.
+Hosted endpoint: https://bluedesk-lead.onrender.com/submit
 
-Authorized testing only. OffSec Agent's connectivity allowlist is scanme.nmap.org, kyuto-prod.onrender.com (https://kyuto-prod.onrender.com), and kyuto.apurvashelar.me. Say `scan kyuto-prod.onrender.com`, then `I am authorized to test this target`. The owner-owned repo Apurvashelar/kyuto-prod is acknowledged with no socket. A host in `BLUEDESK_JUICE_SHOP` is optional. No exploit payloads.
+Try it in ASI:One: https://asi1.ai/shared-chat/76e78184-e4d2-4c3e-9d43-45f7c1a77ea5
 
-`EXPRESS_REPO` defaults to `Apurvashelar/express`. `check express` reads that fork's `package.json`; `yes` pins `debug` to `4.4.1` on `bluedesk/pin-debug` against `master`.
+Type in the message box, not the To: search. Replies can take 1 to 2 minutes or need a reload. The phishing verdict may show in ASI:One's task details panel instead of the chat bubble.
 
-VirusTotal Public API and urlscan.io are named only when those calls are made.
+## What I can do
+
+**Flag a compromised npm pin.** Say `check express`. Vuln Agent reads package.json from a public Express 5.3.0 fork pinned to debug@4.4.2 (GHSA-4x49-vf9v-38px, MAL-2025-46974) and names the pin and the advisory IDs. It uses a built-in advisory table. It does not query OSV live and does not run `npm install`.
+
+**Re-check, then open the fix.** Reply `yes` after a pin report. Review Agent re-checks the pinned file. Patch Agent opens a pull request that pins debug to 4.4.1 on `Apurvashelar/express`, branch `bluedesk/pin-debug`.
+
+**Score a phishing email or link.** Say `check email` for the spoofed verification fixture, or paste a URL. Phish Agent returns a verdict and states which sources it called. The Safe Browsing test URL is matched from a local list. VirusTotal and urlscan.io run only when API keys are set.
+
+**Catch a malicious folder-open task.** Say `scan repo`. Vuln Agent reads a local `.vscode/tasks.json` fixture that runs on folder open and hides a base64 URL. It reads the file and never executes it.
+
+**Run a consent-gated connectivity check.** Say `scan kyuto-prod.onrender.com`. OffSec Agent refuses until the message includes `I am authorized to test this target`. It then opens ports 80 and 443 on an allowlisted host only: `scanme.nmap.org`, `kyuto-prod.onrender.com`, and `kyuto.apurvashelar.me`. No exploit payloads. At most 3 checks per minute.
+
+**Paid deep scan, coming.** A later path will take `deep scan <host>` plus the same consent phrase, request FET on Dorado testnet, verify payment, and dispatch an OffSec worker next to ARTEX for an authorized pentest. The allowlist still applies. This path is being built. It is not available and not verified. The free `scan` command stays the connectivity check above.
+
+## How to use
+
+Input: a short chat message in ASI:One or Agentverse. No custom front end.
+
+Output: a text reply from Lead Agent that names the specialist, the verdict or pull request URL, and what was or was not called.
+
+Starter prompts: `help`, `check express`, `check email`, `scan repo`.
+
+## Example queries
+
+**npm supply chain:**
+
+- `check express`
+- `yes` (after the pin report, to open the pull request)
+- `check fixture` (chalk 5.6.1 plus debug 4.4.2, local file)
+
+**Phishing:**
+
+- `check email`
+- `https://testsafebrowsing.appspot.com/s/phishing.html`
+
+**Malicious editor task:**
+
+- `scan repo`
+
+**Authorized connectivity check:**
+
+- `scan kyuto-prod.onrender.com`
+- `I am authorized to test this target`
+
+**Coming, do not demo yet:**
+
+- `deep scan kyuto-prod.onrender.com` plus the consent phrase. Not available.
+
+## Sample responses
+
+### Example 1: Pin check
+
+**You ask:** `check express`
+
+**Lead Agent responds:**
+
+```
+Lead Agent: asking Vuln Agent about the Express fork.
+Vuln Agent:
+Severity: critical
+Identity: debug@4.4.2 is a known-malicious release (GHSA-4x49-vf9v-38px, MAL-2025-46974), not a behavior guess.
+Concrete fix: pin to 4.4.1.
+Do not npm install this tree. After the pin, from a clean machine, run npm cache clean --force and rotate any token this install could have read.
+
+Reply yes and Patch Agent will pin debug to 4.4.1. Review Agent re-checks after the pin.
+```
+
+### Example 2: Phishing fixture
+
+**You ask:** `check email`
+
+**Lead Agent responds:**
+
+```
+Phish Agent: malicious
+Sender: security@paypa1.com
+Verdict: malicious
+- Google Safe Browsing test page (testsafebrowsing.appspot.com) is in the local IOC set. This label is not a VirusTotal or urlscan verdict.
+VirusTotal Public API: not called. ...
+urlscan.io: not called. ...
+```
+
+The exact vendor lines depend on whether API keys are set. A missing call is never reported as clean.
+
+### Example 3: Folder-open task
+
+**You ask:** `scan repo`
+
+**Lead Agent responds:**
+
+```
+Vuln Agent: CRITICAL
+Rule: (folder-open / hidden task / decoded URL)
+File: .vscode/tasks.json
+Decoded URL: (host from the base64 string)
+Do not open this folder in an editor that runs tasks automatically. Delete .vscode/tasks.json. Rotate credentials if the folder was already opened.
+```
+
+### Example 4: Consent gate
+
+**You ask:** `scan kyuto-prod.onrender.com`
+
+**Lead Agent responds:** a refusal card that names the target and asks you to reply with `I am authorized to test this target`. After that phrase, OffSec Agent reports a connectivity check of ports 80 and 443, or refuses if the host is not on the allowlist.
+
+## Limitations
+
+- Only Lead Agent is registered. Vuln, Review, Patch, Phish, and OffSec have no Agentverse addresses. Reach them through this chat.
+- Vuln Agent's npm check uses a table with two entries: chalk 5.6.1 and debug 4.4.2. It does not query OSV live.
+- `scan repo` and `check email` read local fixtures. They do not clone a remote repo or open a live inbox in the chat path.
+- The live `deep scan` command in today's code still opens an older Phish payment notice. The ARTEX OffSec worker path is coming. Do not present `deep scan` as a working pentest.
+- OffSec's free scan is a TCP connect, not a vulnerability assessment. The consent phrase is a self-attestation. The allowlist is the real control.
+- Patch Agent needs a GitHub token on the host to open a pull request. Without it, the pin text still prints.
+
+## Keywords
+
+check npm vulnerability, pin malicious debug version, phishing email verdict, scan vscode tasks.json, authorized security scan, supply chain compromise, open a pin pull request, npm advisory, consent-gated scan, ASI:One security agent
+
+## Metadata
+
+Built at the SJSU Fetch-a-thon 2026, track Best Use of Fetch.ai. Chat protocol: AgentChatProtocol 0.3.0. Code: https://github.com/Apurvashelar/bluedesk

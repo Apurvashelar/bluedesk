@@ -1,14 +1,73 @@
-# BlueDesk
+# README front (draft)
 
-![tag:innovationlab](https://img.shields.io/badge/innovationlab-3D8BD3)
-![tag:hackathon](https://img.shields.io/badge/hackathon-5F43F1)
+Do not paste this on top of the existing README header. The repo already starts with the title, the innovationlab and hackathon badges, the Lead Agent address, the Agentverse profile, and the hosted endpoint (commits dbf7fcc, fc9adc5). Leave that header as it is. The blocks below are what to add or replace after it. The run and secrets sections already in the README belong to the build and stay there.
 
-Agent address: `agent1qwfnuv3u452nn8eq7wklp4jn9zlt2e06s9nlj890rr0xwvdc907dqj82yd3`
-Agentverse profile: https://agentverse.ai/agents/details/agent1qwfnuv3u452nn8eq7wklp4jn9zlt2e06s9nlj890rr0xwvdc907dqj82yd3/profile
-Hosted endpoint: https://bluedesk-lead.onrender.com/submit (Render free tier)
+## One-line pitch
 
-Lead Agent is a Fetch.ai uAgent. Hosted, it serves the chat protocol at `AGENT_ENDPOINT` and registers on Agentverse when `AGENTVERSE_API_KEY` is set; locally, without `AGENT_ENDPOINT`, it is a mailbox agent. Vuln Agent pins known-malicious npm versions, Review Agent checks the file again, Patch Agent opens the pull request, Phish Agent checks links, and OffSec Agent scans only an allowlisted host after consent. The work runs in one process (`DEMO_INPROCESS=1`).
+A security team you talk to in one chat. It flags a compromised npm pin, re-checks it, and opens the fix pull request.
 
+Built at the SJSU Fetch-a-thon 2026. Track: Best Use of Fetch.ai.
+
+Demo video: [VIDEO URL]
+
+[Try it in ASI:One](https://asi1.ai/shared-chat/76e78184-e4d2-4c3e-9d43-45f7c1a77ea5)
+
+Judge tip: type in the message box, not the To: search. Replies can take 1 to 2 minutes or need a reload. The phishing verdict may show in ASI:One's task details panel instead of the chat bubble.
+
+Already in the README header, for reference, not to paste again:
+
+- Address: `agent1qwfnuv3u452nn8eq7wklp4jn9zlt2e06s9nlj890rr0xwvdc907dqj82yd3`
+- Profile: https://agentverse.ai/agents/details/agent1qwfnuv3u452nn8eq7wklp4jn9zlt2e06s9nlj890rr0xwvdc907dqj82yd3/profile
+- Hosted endpoint: https://bluedesk-lead.onrender.com/submit (Render free tier)
+
+## Agents
+
+| Agent | Role | Address |
+|---|---|---|
+| Lead Agent | The registered uAgents agent you chat with. Routes each request. Hosted on Render and listed on Agentverse. | `agent1qwfnuv3u452nn8eq7wklp4jn9zlt2e06s9nlj890rr0xwvdc907dqj82yd3` |
+| Vuln Agent | Flags known-malicious npm versions and malicious folder-open tasks. | In process, no separate address |
+| Review Agent | Re-checks the pinned package.json before merge. | In process, no separate address |
+| Patch Agent | Opens the pull request that pins the safe version. | In process, no separate address |
+| Phish Agent | Gives a verdict on a link or an email. | In process, no separate address |
+| OffSec Agent | Connectivity check on allowlisted hosts after consent. Paid ARTEX deep scan is coming. | In process, no separate address |
+
+Agentverse profile README drafts for forge to commit are in `/workspace/stage/agentverse/`.
+
+## Demos
+
+1. **Sept 2025 npm compromise.** A real Express 5.3.0 fork pins debug@4.4.2 (GHSA-4x49-vf9v-38px, MAL-2025-46974). Say `check express`, then `yes`. Vuln Agent flags it, Review Agent re-checks, Patch Agent opens a pull request that pins debug to 4.4.1. [VERIFY]
+2. **Phishing email.** Say `check email`. Phish Agent returns a verdict for a spoofed verification email. Gauntlet passed this in ASI:One. The verdict may appear in the task details panel, not the chat bubble.
+3. **Fake job-test repo.** Say `scan repo`. Vuln Agent flags a .vscode/tasks.json that runs on folder open and hides a base64 URL. It reads the file and never runs it. Gauntlet passed this in ASI:One.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    U[User] --> A[ASI:One chat]
+    A -->|Agent Chat Protocol| AV[Agentverse proxy]
+    AV --> L[Lead Agent, hosted on Render]
+    L --> V[Vuln Agent]
+    L --> R[Review Agent]
+    L --> P[Patch Agent]
+    L --> H[Phish Agent]
+    L --> O[OffSec Agent, free TCP 80 and 443]
+    V --> OSV[Advisory table: OSV and GHSA ids]
+    P --> GH[GitHub pull request on the Express fork]
+    H --> IOC[Local IOC set, VirusTotal and urlscan.io when keyed]
+    O --> T[Allowlisted hosts]
+    L -.->|coming: Payment Protocol, then OffSec worker| FET[Dorado testnet FET]
+    FET -.->|coming, not verified| X[ARTEX autonomous pentest]
+```
+
+Vuln, Review, Patch, Phish and OffSec run in the Lead Agent process. The ARTEX deep-scan path is coming and [VERIFY].
+
+## Authorized testing only
+
+OffSec Agent refuses unless the message contains `I am authorized to test this target`. The free `scan` command connects only to scanme.nmap.org, kyuto-prod.onrender.com and kyuto.apurvashelar.me, opens ports 80 and 443 only, sends no exploit payloads, and allows at most 3 checks per minute. A paid `deep scan` through ARTEX is being built and is not available yet. The allowlist still applies.
+
+## Quickstart
+
+The README already has the venv, install, test, and run steps. Leave those in place. A clean-clone setup passed at commit 86f68c5, and gauntlet later reported 29 tests passing at bfdaea9. [VERIFY that a clean clone of current main still follows the same steps]
 ## Run the pin check
 
 ```bash
