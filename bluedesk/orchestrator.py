@@ -30,6 +30,12 @@ def deployments() -> dict[str, str]:
         return dict(_DEFAULT_DEPLOYMENTS)
 
 
+def patch_repos() -> set[str]:
+    """Repos Patch Agent may write to. Lead is a public chat agent, so this is the write boundary."""
+    raw = os.environ.get("PATCH_REPOS", "apurvashelar/kyuto-prod,apurvashelar/express")
+    return {part.strip().lower() for part in raw.split(",") if part.strip()}
+
+
 @dataclass
 class AuditState:
     target: str
@@ -117,7 +123,15 @@ def _step_patch(state: AuditState) -> str:
     if not state.owner:
         state.lines["patch"] = "no repo"
         return "Patch Agent: could not tell which GitHub repo to patch."
-    result = Patch().open_remediation_pr(f"{state.owner}/{state.repo}", findings=state.flagged)
+    slug = f"{state.owner}/{state.repo}"
+    if slug.lower() not in patch_repos():
+        pins = ", ".join(f"{p.get('name')} {p.get('exact_version') or p.get('from')} -> {p.get('fix') or p.get('to') or '?'}" for p in state.flagged)
+        state.lines["patch"] = "fix planned; repo not on the write allowlist"
+        return (
+            f"Patch Agent: planned fix for {slug}: {pins}. BlueDesk only opens pull requests on repos whose owner "
+            "has connected it (write allowlist), so no PR was opened here."
+        )
+    result = Patch().open_remediation_pr(slug, findings=state.flagged)
     state.pr_number = int(getattr(result, "number", 0) or 0)
     state.pr_url = str(getattr(result, "url", "") or "")
     state.lines["patch"] = state.pr_url or "PR not opened"

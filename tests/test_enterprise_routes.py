@@ -109,6 +109,15 @@ class AuditPipelineTest(unittest.TestCase):
         self.assertIn("full audit complete", messages[5])
         self.assertIn("kyuto-prod.onrender.com grade D", messages[5])
 
+    def test_patch_refuses_repos_outside_the_write_allowlist(self):
+        state = orchestrator.AuditState(target="x", consent=False, owner="someone", repo="else")
+        state.flagged = [{"name": "debug", "exact_version": "4.4.2", "fix": "4.4.1", "advisories": ["MAL"]}]
+        with mock.patch("bluedesk.patch.Patch.open_remediation_pr") as open_pr:
+            text = orchestrator._step_patch(state)
+        open_pr.assert_not_called()
+        self.assertIn("debug 4.4.2 -> 4.4.1", text)
+        self.assertIn("no PR was opened", text)
+
     def test_no_consent_means_offsec_touches_nothing(self):
         state = orchestrator.AuditState(target="x", consent=False, owner="apurvashelar", repo="kyuto-prod")
         with mock.patch("bluedesk.offsec.OffSec.assess") as assess:
