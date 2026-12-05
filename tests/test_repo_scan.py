@@ -237,6 +237,29 @@ class RulesTest(unittest.TestCase):
         ):
             self.assertIn(rid, ids)
 
+    def test_no_false_positive_on_plain_functions_and_vendor_bundles(self):
+        files = {
+            "src/store.js": "const get = function(){return this.store.getState().data};\n",
+            "public/charting_library/bundles/x.js": "!function(e){" + "var a=function(){return r.data};" * 40 + "}();",
+        }
+        self.assertEqual(scan_files(files, online=False).findings, [])
+
+    def test_env_url_on_json_stager_is_critical(self):
+        import base64
+
+        blob = base64.b64encode(b"https://jsonkeeper.com/b/ABCDE").decode()
+        report = scan_files({"server/config/.config.env": f'DEV_API_KEY="{blob}"\n'}, online=False)
+        hit = [f for f in report.findings if f.rule_id == "env-base64-url"][0]
+        self.assertEqual((hit.severity, hit.line), ("critical", 1))
+        self.assertIn("jsonkeeper[.]com", hit.snippet)
+        self.assertEqual(report.verdict, "MALICIOUS")
+
+    def test_function_constructor_require_loader_is_critical(self):
+        files = {"server/errorHandler.js": "const handler = new (Function.constructor)('require', errCode);\n"}
+        report = scan_files(files, online=False)
+        self.assertIn("remote-code-loader", {f.rule_id for f in report.findings})
+        self.assertEqual(report.verdict, "MALICIOUS")
+
     def test_entropy(self):
         self.assertLess(shannon_entropy("aaaaaaaa"), 0.1)
         self.assertGreater(shannon_entropy("l1Zjr/3Z2vgnWsvlz6kvr6R/TkPmcLAFr1jE0Vdk5nfV5WwCoanuu3H6IPeLP"), 4.5)

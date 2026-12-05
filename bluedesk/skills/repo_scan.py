@@ -353,9 +353,9 @@ _LINE_RULES: tuple[Rule, ...] = (
         "YARA BeaverTail loader / GuardDog code-execution",
         re.compile(
             r"\.then\s*\(\s*(?:async\s*)?\(?\s*\w*\s*\)?\s*=>\s*\{?\s*(?:eval|new\s+Function|Function)\s*\("
-            r"|(?:eval|new\s+Function|Function)\s*\([^;\n]{0,80}\b(?:res|resp|response|r|data)\.data\b"
-            r"|new\s+Function\s*\(\s*['\"]require['\"]",
-            re.I,
+            r"|(?:\beval|new\s+Function|\bFunction)\s*\([^;\n]{0,80}\b(?:res|resp|response|r|data)\.data\b"
+            r"|new\s+Function\s*\(\s*['\"]require['\"]"
+            r"|Function\.constructor\s*\)?\s*\(\s*['\"]require['\"]",
         ),
     ),
     Rule(
@@ -375,8 +375,7 @@ _LINE_RULES: tuple[Rule, ...] = (
         "T1027, T1059.007",
         "GuardDog npm-exec-base64",
         re.compile(
-            r"(?:eval|Function|exec)\s*\([^\n]{0,120}(?:atob\s*\(|Buffer\.from\s*\([^\n]{0,80}base64|b64decode\s*\(|zlib\.decompress)",
-            re.I,
+            r"(?:\beval|\bFunction|\bexec)\s*\([^\n]{0,120}(?:atob\s*\(|Buffer\.from\s*\([^\n]{0,80}base64|b64decode\s*\(|zlib\.decompress)",
         ),
     ),
     Rule(
@@ -485,6 +484,7 @@ _SECRET_RULES: tuple[tuple[str, str, re.Pattern], ...] = (
 # BeaverTail / InvisibleFerret YARA strings (Unit 42, eSentire, Silent Push write-ups).
 _IOC_DISTINCT = ("/pdown", ".npl", "p.zi", "p2.zip", "/.n2", ".n2/", "/clw", "/brow", "/mclip")
 _IOC_ROUTES = ("/client/", "/keys", "/uploads", "/payload")
+_JSON_STAGERS = ("jsonkeeper.com", "jsonsilo.com", "api.npoint.io", "npoint.io", "jsonbin.io", "pastebin.com", "gist.githubusercontent.com")
 _STRING_LIT = re.compile(r"[\"'`]([A-Za-z0-9+/=_\-]{120,})[\"'`]")
 
 
@@ -515,8 +515,8 @@ def _scan_lines(path: str, content: str, out: _Collector) -> None:
             probe = line
         if code:
             for rule in _LINE_RULES:
-                if rule.rule_id == "hidden-whitespace-code" and noisy:
-                    continue
+                if noisy and (rule.rule_id == "hidden-whitespace-code" or len(probe) > 500):
+                    continue  # minified vendor bundles (e.g. charting_library) are not hand-written lures
                 if rule.pattern.search(probe):
                     out.add(rule.rule_id, rule.severity, rule.title, path, idx, probe, rule.mitre, rule.source, rule.description)
         if _basename(path) not in _LOCKFILES:
@@ -538,10 +538,13 @@ def _scan_lines(path: str, content: str, out: _Collector) -> None:
             for blob in re.findall(r"[A-Za-z0-9+/]{24,}={0,2}", probe):
                 url = _b64_url(blob)
                 if url:
+                    host = (urllib.parse.urlparse(url).hostname or "").lower()
+                    stager = any(host == h or host.endswith("." + h) for h in _JSON_STAGERS)
                     out.add(
                         "env-base64-url",
-                        "high",
-                        "Base64-encoded URL in a .env file",
+                        "critical" if stager else "high",
+                        "Base64-encoded URL in a .env file"
+                        + (f" pointing at payload host {host} (NVISO: Contagious Interview JSON stagers)" if stager else ""),
                         path,
                         idx,
                         f"{probe.split('=')[0].strip()}=<base64> decodes to {url}",
@@ -910,7 +913,7 @@ def _group(findings: list[Finding]) -> list[tuple[Finding, list[int]]]:
     """Collapse repeats of one rule in one file into a single entry with all its line numbers."""
     groups: dict[tuple[str, str], tuple[Finding, list[int]]] = {}
     for f in findings:
-        key = (f.rule_id, f.file)
+        key = (f.rule_id, f.file, f.title if f.category == "supply-chain" else "")
         if key in groups:
             groups[key][1].append(f.line)
         else:
