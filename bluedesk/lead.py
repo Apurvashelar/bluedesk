@@ -86,10 +86,16 @@ def converse(question: str, budget_s: float = 12.0) -> str:
 
 def respond(session: "Session", text: str) -> tuple[str, bool]:
     """handle_text, but a question that only reached the menu gets a grounded answer instead."""
-    reply, end = handle_text(session, text)
     from bluedesk.specialists import strip_mentions
 
     asked = strip_mentions(text).strip().lower()
+    if asked.startswith("details"):
+        saved = session.audit_details or {}
+        key = asked[len("details"):].strip(" :")
+        if key in saved:
+            return saved[key], False
+        return "Send `details vuln`, `details intel`, `details offsec`, `details patch` or `details review` after a full audit.", False
+    reply, end = handle_text(session, text)
     if reply.endswith(GREETING) and asked not in {"", "hi", "hello", "start", "help", "menu"}:
         return (converse(text) or reply), end
     return reply, end
@@ -118,6 +124,7 @@ class Session:
     audit_consent: bool = False
     pending_phish: str = ""
     phish_action: str = ""
+    audit_details: dict | None = None
 
 
 _sessions: dict[str, Session] = {}
@@ -594,22 +601,23 @@ async def maybe_request_phish_scan(ctx: Context, sender: str, session: Session) 
 
 
 async def run_full_audit(ctx: Context, sender: str, session: Session) -> None:
+    """One consolidated report: ASI:One merges a turn's messages into one bubble, newest first."""
     import asyncio
 
-    from bluedesk.orchestrator import run_audit
+    from bluedesk.orchestrator import consolidated_report
 
     if not session.audit_target:
         return
-    steps = run_audit(session.audit_target, session.audit_consent)
+    target, consent = session.audit_target, session.audit_consent
     session.audit_target = ""
     session.audit_consent = False
-    sentinel = object()
-    while True:
-        message = await asyncio.to_thread(next, steps, sentinel)
-        if message is sentinel:
-            break
-        await asyncio.sleep(1.5)  # mailbox delivery is not ordered; spacing keeps agents in sequence
-        await ctx.send(sender, create_text_chat(message))
+    try:
+        report, details = await asyncio.wait_for(asyncio.to_thread(consolidated_report, target, consent), timeout=150)
+        session.audit_details = details
+    except Exception as exc:
+        ctx.logger.error(f"audit failed: {type(exc).__name__}")
+        report = f"**Lead Agent: the audit of `{target}` did not finish** ({type(exc).__name__}). Send the request again."
+    await ctx.send(sender, create_text_chat(report))
 
 
 async def _on_phish_paid(ctx: Context, sender: str, payload: dict) -> None:
@@ -672,10 +680,10 @@ async def on_chat(ctx: Context, sender: str, msg: ChatMessage):
         reply, end = f"Lead Agent: something failed while handling that ({type(exc).__name__}). Send `help` to see what works.", True
     await maybe_request_deep_scan(ctx, sender, session)
     await maybe_request_phish_scan(ctx, sender, session)
-    audit = bool(session.audit_target)
-    await ctx.send(sender, create_text_chat(reply, end_session=end and not audit))
-    if audit:
-        await run_full_audit(ctx, sender, session)
+    if session.audit_target:
+        await run_full_audit(ctx, sender, session)  # the report is the only message; the ack already went out
+        return
+    await ctx.send(sender, create_text_chat(reply, end_session=end))
 
 
 @chat_proto.on_message(ChatAcknowledgement)

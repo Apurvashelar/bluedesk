@@ -1020,7 +1020,7 @@ def scan_repo(text: str) -> RepoScanReport:
 
 _STEPS_MALWARE = (
     "Do not run `npm install` or `npm start`. Do not open the folder in VS Code, because its tasks run on open.",
-    "Report the repository at https://github.com/contact/report-abuse as a fake job-interview lure.",
+    "Stop replying to whoever sent it. Report their profile, and report the repository at https://github.com/contact/report-abuse.",
     "If you already opened or ran it, disconnect the machine. From a clean device, rotate GitHub, npm, cloud and email credentials.",
     "Move any crypto to a new wallet. Treat browser passwords and wallet extensions as stolen.",
 )
@@ -1052,8 +1052,8 @@ def format_repo_report(report: RepoScanReport, detail: str = "full") -> str:
     bad_deps = [p for p in report.packages if p.get("malicious")]
     secrets = any(f.category == "secret" for f in report.findings)
     if report.verdict == "MALICIOUS" and malware:
-        bottom = ("This repository contains malware that runs when you install or open it. "
-                  "Do NOT clone, open in VS Code, or npm install this repository.")
+        bottom = ("**Do NOT clone, open in VS Code, or npm install this repository.** "
+                  "It contains malware that runs when you open or install it.")
         steps = list(_STEPS_MALWARE)
     elif report.verdict == "MALICIOUS":
         names = ", ".join(f"`{p['name']}`" for p in bad_deps[:3]) or "known-malicious releases"
@@ -1077,10 +1077,10 @@ def format_repo_report(report: RepoScanReport, detail: str = "full") -> str:
     lines = [head, "", bottom]
     if groups:
         lines += ["", "**What we found**"]
-        for f, nums in groups[: 3 if short else 5]:
+        for f, nums in groups[:3]:
             more = f" and {len(nums) - 1} more lines" if len(nums) > 1 else ""
-            tags = f"{f.cwe}, MITRE {f.mitre}" if f.cwe and not short else f"MITRE {f.mitre}"
-            lines.append(f"- {f.severity.capitalize()}: {f.title} at `{f.file}:{nums[0]}`{more} ({tags})")
+            tags = f" (MITRE {f.mitre})" if short else ""
+            lines.append(f"- {f.severity.capitalize()}: {f.title} at `{f.file}:{nums[0]}`{more}{tags}")
     lines += ["", "**What to do now**"]
     lines += [f"{i}. {s}" for i, s in enumerate(steps[: 2 if short else 4], 1)]
 
@@ -1103,8 +1103,8 @@ def format_repo_report(report: RepoScanReport, detail: str = "full") -> str:
             f"- AppSec summary: gitleaks: {appsec.get('gitleaks_rules', 0)} rules, {appsec.get('gitleaks_hits', 0)} hits; "
             f"GuardDog: {appsec.get('guarddog_heuristics', 0)} heuristics, {appsec.get('guarddog_hits', 0)} hits; "
             f"OSV: {osv_note}; BlueDesk lure rules: {appsec.get('lure_hits', 0)} hits.")
-    if report.packages:
-        flagged = [p for p in report.packages if p.get("advisories") or p.get("issues")]
+    flagged = [p for p in report.packages if p.get("advisories") or p.get("issues")]
+    if flagged:
         note = "OSV live" if "checked" in osv else ("OSV unreachable, local table only" if "unreachable" in osv else "local table")
         details.append(f"- Dependency audit: {len(report.packages)} deps checked ({note}), {len(flagged)} flagged.")
         for p in flagged[:6]:
@@ -1114,10 +1114,14 @@ def format_repo_report(report: RepoScanReport, detail: str = "full") -> str:
             details.append(f"  - {p['name']} {p.get('exact_version') or p.get('spec')} → {status} ({ids}).{fix}")
     if report.verdict == "MALICIOUS" and malware:
         details.append("- " + _HUNT_MALWARE)
-    rest = groups[5:]
-    extra = ["- Other findings: " + "; ".join(f"{f.title} at `{f.file}:{nums[0]}`" for f, nums in rest[:4])
-             + (f"; and {len(rest) - 4} more." if len(rest) > 4 else ".")] if rest else []
+    rest = groups[3:]
+    extra = ["- Also found: " + "; ".join(f"{f.title} at `{f.file}:{nums[0]}`" for f, nums in rest[:2])
+             + (f"; and {len(rest) - 2} more." if len(rest) > 2 else ".")] if rest else []
     evidence = [f"- Evidence at `{f.file}:{nums[0]}`: `{f.snippet}`" for f, nums in groups[:2] if f.snippet]
+    mitre = sorted({part.strip() for f, _ in groups[:5] for part in str(f.mitre).split(",") if part.strip()})
+    cwes = sorted({f.cwe for f, _ in groups[:5] if f.cwe})
+    if mitre:
+        extra.append("- MITRE ATT&CK: " + ", ".join(mitre[:6]) + (". Weaknesses: " + ", ".join(cwes[:5]) if cwes else "") + ".")
     text = "\n".join(lines + details + evidence + extra + footer)
     if len(text) > MAX_REPORT_CHARS:
         text = text[: MAX_REPORT_CHARS - 20].rsplit("\n", 1)[0] + "\n(report truncated)"

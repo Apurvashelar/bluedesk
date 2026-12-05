@@ -280,9 +280,9 @@ def audit_intro(target: str, consent: bool) -> str:
     )
 
 
-def run_audit(target: str, consent: bool) -> Iterator[str]:
-    """Yield one chat message per agent, then a summary. Lead runs each next() in a worker thread."""
-    state = AuditState(target=target.strip(), consent=consent)
+def run_audit(target: str, consent: bool, state: AuditState | None = None) -> Iterator[str]:
+    """Yield one block per agent, then a summary. consolidated_report turns them into the one chat reply."""
+    state = state or AuditState(target=target.strip(), consent=consent)
     for agent, step in STEPS:
         yield _safe(agent, lambda step=step: step(state))
         verdict = str(getattr(state.report, "verdict", "")).upper()
@@ -290,6 +290,133 @@ def run_audit(target: str, consent: bool) -> Iterator[str]:
             yield f"**Lead Agent: audit stopped.** Vuln Agent could not read `{target}`: {getattr(state.report, 'error', '')}"
             return
     yield _summary(state)
+
+
+def _ruling(text: str) -> str:
+    match = re.search(r"Tribunal: (UPHELD|DOWNGRADED|ESCALATED)[^(\n]*\((\d+)% confidence\)", text)
+    return f"{match.group(1).lower()} ({match.group(2)}%)" if match else ""
+
+
+def _vuln_line(state: AuditState) -> str:
+    report = state.report
+    verdict = f"{getattr(report, 'verdict', '?')} ({getattr(report, 'score', 0)}/100)"
+    findings = list(getattr(report, "findings", []) or [])
+    items = []
+    for pkg in state.flagged[:3]:
+        name, version = pkg.get("name"), pkg.get("exact_version") or pkg.get("from") or pkg.get("spec") or ""
+        spot = next((f"{f.file}:{f.line}" for f in findings if f"{name}@" in f.title), "")
+        advisory = next((a for a in pkg.get("advisories", []) if str(a).startswith("MAL-")), (pkg.get("advisories") or [""])[0])
+        detail = ", ".join(part for part in (f"`{spot}`" if spot else "", str(advisory)) if part)
+        items.append(f"`{name}@{version}`" + (f" ({detail})" if detail else ""))
+    if not items:
+        items = [f"{f.title} at `{f.file}:{f.line}`" for f in findings if f.severity in ("critical", "high")][:3]
+    tail = ": " + "; ".join(items) if items else ": no malicious code or bad pins found"
+    return f"**Vuln: {verdict}**{tail}."
+
+
+def _intel_line(state: AuditState, text: str) -> str:
+    if not state.flagged:
+        return "**Threat Intel:** no flagged dependencies to look up."
+    hits = re.findall(r"\*\*Threat Intel Agent: (\w[\w-]*)", text)
+    bad = sum(1 for verdict in hits if verdict == "MALICIOUS")
+    if bad:
+        return (f"**Threat Intel: confirmed.** {bad} of {len(hits)} checked releases are known-malicious packages "
+                "(OSV.dev and the BlueDesk known-bad list).")
+    return f"**Threat Intel:** checked {len(hits)} releases, none confirmed as malware."
+
+
+def _offsec_parts(state: AuditState, text: str) -> tuple[str, list[str]]:
+    grade = re.search(r"OffSec Agent: grade ([A-F][+-]?) \((\d+)/100\)\*\* for `([^`]+)`", text)
+    if not grade:
+        return f"**OffSec:** {state.lines.get('offsec', 'not run')}.", []
+    issues = re.findall(r"^- (?:Critical|High|Medium): (.+?)\.(?= |$)", text, re.M)[:4]
+    if "Access-Control-Allow-Origin: *" in text:
+        issues.append("CORS allows any origin")
+    after = text.split("**What to do now**", 1)
+    fixes = re.findall(r"^\d+\. (.+)$", after[1].split("**Details**")[0], re.M)[:4] if len(after) == 2 else []
+    line = f"**OffSec: grade {grade.group(1)} ({grade.group(2)}/100)** for `{grade.group(3)}`"
+    return line + (": " + "; ".join(issues) if issues else "") + ".", fixes
+
+
+def _patch_line(state: AuditState) -> str:
+    pins = ", ".join(f"`{p.get('name')}` to {str(p.get('fix')).removeprefix('pin ')}" for p in state.flagged[:3] if p.get("fix"))
+    if state.pr_number:
+        return f"**Patch: fix ready** in pull request {state.pr_number}" + (f", pinning {pins}" if pins else "") + "."
+    return f"**Patch:** {state.lines.get('patch', 'not run')}."
+
+
+def _review_line(state: AuditState, text: str) -> str:
+    if not state.pr_number:
+        return "**Review:** nothing to review."
+    verdict = "REQUEST_CHANGES" if "REQUEST_CHANGES" in text else ("APPROVE" if "APPROVE" in text else "done")
+    counts = re.search(r"Ran (\d+) security checks.*?(\d+) finding\(s\), (\d+) high", text)
+    extra = f": {counts.group(1)} security checks, {counts.group(3)} high or critical findings" if counts else ""
+    posted = ", review posted on GitHub" if "Posted review" in text else ""
+    return f"**Review: {verdict}**{extra}{posted}."
+
+
+def _headline(state: AuditState) -> str:
+    verdict = str(getattr(state.report, "verdict", "")).upper()
+    name = state.repo or state.target
+    if verdict == "MALICIOUS" and state.flagged:
+        fix = " A fix is ready to merge." if state.pr_number else ""
+        noun = "compromised dependency is" if len(state.flagged) == 1 else "compromised dependencies are"
+        return f"## {name}: high risk, do not ship yet\n{_count(state)} {noun} pinned in this repository.{fix}"
+    if verdict == "MALICIOUS":
+        return f"## {name}: malware, quarantine it\nDo not clone, open or install this repository."
+    if verdict == "SUSPICIOUS":
+        return f"## {name}: needs a human review\nWe found risky code or exposed secrets."
+    return f"## {name}: no malware or bad pins found\nSee the live-site and review results below."
+
+
+def _count(state: AuditState) -> str:
+    number = len(state.flagged)
+    return {1: "One", 2: "Two", 3: "Three"}.get(number, str(number))
+
+
+def consolidated_report(target: str, consent: bool) -> tuple[str, dict[str, str]]:
+    """Run the whole pipeline and return ONE chat reply plus each agent's full text for `details <agent>`.
+
+    ASI:One merges every message of a turn into a single bubble, newest first, so the audit must be one message.
+    """
+    state = AuditState(target=target.strip(), consent=consent)
+    blocks = list(run_audit(target, consent, state))
+    if len(blocks) <= len(STEPS):  # stopped early: the last block says why
+        return blocks[-1], {}
+    texts = dict(zip(("vuln", "intel", "offsec", "patch", "review"), blocks))
+    offsec_line, fixes = _offsec_parts(state, texts["offsec"])
+    lines = [_headline(state), "", "**What each agent found**",
+             "- " + _vuln_line(state), "- " + _intel_line(state, texts["intel"]), "- " + offsec_line,
+             "- " + _patch_line(state), "- " + _review_line(state, texts["review"]), "", "**Do this now**"]
+    steps = []
+    if state.pr_url:
+        steps.append(f"Merge the fix: [open pull request {state.pr_number}]({state.pr_url})")
+    elif state.flagged:
+        steps.append("Pin the safe versions listed in `details patch`.")
+    if any(p.get("malicious") or any(str(a).startswith("MAL-") for a in p.get("advisories", [])) for p in state.flagged):
+        steps.append("Rotate npm, GitHub and cloud tokens that any build could read since the bad versions were installed, then run `npm ci`.")
+    headers = []
+    for fix in fixes:
+        match = re.match(r"Send `?([A-Za-z-]+: [^`(]+?)`?(?: \(|\.?$)", fix)
+        if match:
+            headers.append("`" + match.group(1).strip().rstrip(".") + "`")
+    others = [fix for fix in fixes if not fix.startswith("Send ")]
+    if headers:
+        steps.append("Add these response headers to the live site: " + ", ".join(headers) + ".")
+    steps += [f"On the live site: {fix}" for fix in others[:1]]
+    if not headers and not others:
+        steps += [f"Fix the live site: {fix}" for fix in fixes[:2]]
+    host = deployments().get(f"{state.owner}/{state.repo}".lower(), "")
+    if host:
+        steps.append(f"Optional attacker's view (paid ARTEX pentest, 0.1 testnet FET): `deep scan {host} I am authorized to test this target`")
+    if not steps:
+        steps.append("Keep dependencies pinned and run this audit again after the next release.")
+    lines += [f"{i}. {step}" for i, step in enumerate(steps, 1)]
+    rulings = [f"{label} verdict {_ruling(texts[key])}" for key, label in (("vuln", "Vuln"), ("review", "Review")) if _ruling(texts[key])]
+    if rulings:
+        lines += ["", "**Second opinion:** an Advocate, a Devil's Advocate and a Judge debated the results. " + "; ".join(rulings) + "."]
+    lines += ["", "Full evidence: send `details vuln`, `details intel`, `details offsec`, `details patch` or `details review`."]
+    return "\n".join(lines), texts
 
 
 def audit_target(raw: str) -> tuple[str, bool]:

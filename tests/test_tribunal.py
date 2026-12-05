@@ -199,10 +199,10 @@ def test_format_ran():
     )
     out = format_deliberation(d)
     lines = out.splitlines()
-    assert lines[0] == "**Tribunal (3 sub-agents, asi1-mini, 2.1s): UPHELD: MALICIOUS, confidence 94%**"
-    assert lines[1] == "- Advocate: A base64 stager sits in .env."
-    assert lines[2] == "- Devil's advocate: It could be a test fixture."
-    assert lines[3] == "- Judge: The Function.constructor loader decides it."
+    assert lines[0] == "**Tribunal: UPHELD, MALICIOUS (94% confidence)**"
+    assert lines[1] == ("An Advocate and a Devil's Advocate debated this (2.1s). "
+                        "Judge: The Function.constructor loader decides it.")
+    assert len(lines) == 2
 
 
 def test_format_skipped(monkeypatch):

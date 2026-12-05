@@ -170,7 +170,7 @@ class ReportTest(unittest.TestCase):
         self.assertIn("OSV: ", text)
         self.assertIn("Checked by: gitleaks (", text)
         self.assertIn("BlueDesk lure rules.", text)
-        self.assertIn("(CWE-829, MITRE T1204.002", text)
+        self.assertIn("CWE-829", text)
         self.assertLessEqual(len(text), 3500)
         self.assertLessEqual(len(format_repo_report(report, "short")), 900)
         for f in report.findings:

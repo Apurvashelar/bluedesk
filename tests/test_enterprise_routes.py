@@ -241,3 +241,35 @@ def test_questions_fall_back_to_menu_offline(monkeypatch):
     assert reply.endswith(lead.GREETING)
     review = next(s for s in S.SPECIALISTS if s.key == "review")
     assert S.respond(review, "Do you post on GitHub?") == S.REVIEW_HELP
+
+
+def test_audit_is_one_consolidated_actionable_message(monkeypatch):
+    from types import SimpleNamespace
+
+    from bluedesk import orchestrator as O
+
+    def vuln(state):
+        state.owner, state.repo = "Apurvashelar", "kyuto-prod"
+        state.report = SimpleNamespace(verdict="MALICIOUS", score=80, findings=[
+            SimpleNamespace(title="chalk@5.6.1 is a known-malicious release", file="package.json", line=15, severity="critical")])
+        state.flagged = [{"name": "chalk", "exact_version": "5.6.1", "fix": "5.6.0", "advisories": ["MAL-2025-46969"]}]
+        return "**Vuln Agent: MALICIOUS**\n**Tribunal: UPHELD, MALICIOUS (95% confidence)**"
+
+    def patch(state):
+        state.pr_number, state.pr_url = 1, "https://github.com/Apurvashelar/kyuto-prod/pull/1"
+        return "PR"
+
+    offsec = ("**OffSec Agent: grade D (30/100)** for `kyuto-prod.onrender.com`\n\n**What we found**\n"
+              "- Medium: Strict-Transport-Security header not set. No header. (A05)\n\n**What to do now**\n"
+              "1. Send `Strict-Transport-Security: max-age=31536000`.\n\n**Details**\n- x")
+    monkeypatch.setattr(O, "STEPS", [("Vuln Agent", vuln),
+        ("Threat Intel Agent", lambda s: "**Threat Intel Agent: MALICIOUS (85/100)**"),
+        ("OffSec Agent", lambda s: offsec), ("Patch Agent", patch),
+        ("Review Agent", lambda s: "APPROVE. Ran 46 security checks: x. 0 finding(s), 0 high or critical. Posted review: u")])
+    text, details = O.consolidated_report("Apurvashelar/kyuto-prod", True)
+    assert text.startswith("## kyuto-prod: high risk")
+    for needle in ("`chalk@5.6.1` (`package.json:15`, MAL-2025-46969)", "Do this now",
+                   "[open pull request 1](https://github.com/Apurvashelar/kyuto-prod/pull/1)",
+                   "Add these response headers to the live site: `Strict-Transport-Security: max-age=31536000`", "46 security checks", "Vuln verdict upheld (95%)"):
+        assert needle in text, needle
+    assert len(text) < 2200 and set(details) == {"vuln", "intel", "offsec", "patch", "review"}

@@ -368,18 +368,11 @@ def format_deliberation(d: Deliberation) -> str:
             if d.rationale == "timeout":
                 return "**Tribunal:** skipped (time budget exceeded); the deterministic verdict stands."
             return "**Tribunal:** skipped (LLM unavailable); the deterministic verdict stands."
-        header = (
-            f"**Tribunal (3 sub-agents, {d.model}, {d.elapsed:.1f}s): "
-            f"{d.ruling}: {d.final_verdict}, confidence {d.confidence}%**"
-        )
+        header = f"**Tribunal: {d.ruling}, {d.final_verdict} ({d.confidence}% confidence)**"
         if d.ruling != "UPHELD":
             header += f"\n- Original verdict: {d.original_verdict}."
-        lines = [
-            header,
-            f"- Advocate: {d.advocate or 'no argument returned.'}",
-            f"- Devil's advocate: {d.devil or 'no argument returned.'}",
-            f"- Judge: {d.rationale or 'no rationale returned.'}",
-        ]
+        reason = re.split(r"(?<=[.!?])\s+(?=[A-Z])", (d.rationale or "").strip())[0] or "no rationale returned."
+        lines = [header, f"An Advocate and a Devil's Advocate debated this ({d.elapsed:.1f}s). Judge: {reason}"]
         return "\n".join(lines)
     except Exception:  # noqa: BLE001
         return "**Tribunal:** skipped (no LLM key); the deterministic verdict stands."
