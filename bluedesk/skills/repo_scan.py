@@ -185,43 +185,60 @@ def files_from_tarball(data: bytes) -> dict[str, str]:
 
 
 def fetch_repo_files(owner: str, repo: str, ref: str = "") -> dict[str, str]:
-    """Download the repo tarball from the GitHub API into memory and return its text files."""
+    """Download the repo tarball into memory and return its text files.
+
+    Public repos come from codeload.github.com, which is not subject to the REST API's 60-per-hour
+    unauthenticated limit (shared hosting IPs exhaust that fast). With GITHUB_TOKEN set, the REST
+    tarball endpoint is tried first (it also reaches private repos), and codeload is the fallback.
+    """
     owner_q = urllib.parse.quote(owner, safe="")
     repo_q = urllib.parse.quote(repo, safe="")
-    url = f"https://api.github.com/repos/{owner_q}/{repo_q}/tarball"
-    if ref:
-        url += "/" + urllib.parse.quote(ref, safe="/")
-    request = urllib.request.Request(
-        url,
-        headers={"Accept": "application/vnd.github+json", "User-Agent": "bluedesk-vuln-agent"},
-    )
+    ref_q = urllib.parse.quote(ref, safe="/") if ref else ""
     token = os.environ.get("GITHUB_TOKEN", "").strip()
+    attempts: list[urllib.request.Request] = []
     if token:
+        api = urllib.request.Request(
+            f"https://api.github.com/repos/{owner_q}/{repo_q}/tarball" + (f"/{ref_q}" if ref_q else ""),
+            headers={"Accept": "application/vnd.github+json", "User-Agent": "bluedesk-vuln-agent"},
+        )
         # Unredirected: the token is not forwarded to codeload.github.com on the 302.
-        request.add_unredirected_header("Authorization", f"Bearer {token}")
+        api.add_unredirected_header("Authorization", f"Bearer {token}")
+        attempts.append(api)
+    attempts.append(
+        urllib.request.Request(
+            f"https://codeload.github.com/{owner_q}/{repo_q}/tar.gz/{ref_q or 'HEAD'}",
+            headers={"User-Agent": "bluedesk-vuln-agent"},
+        )
+    )
     where = f"{owner}/{repo}" + (f"@{ref}" if ref else "")
-    try:
-        with _open(request, FETCH_TIMEOUT) as response:
-            chunks, total = [], 0
-            while True:
-                chunk = response.read(1 << 16)
-                if not chunk:
-                    break
-                total += len(chunk)
-                if total > MAX_DOWNLOAD:
-                    raise RepoFetchError(f"{where} is larger than {MAX_DOWNLOAD // (1024 * 1024)} MB; not scanned.")
-                chunks.append(chunk)
-    except RepoFetchError:
-        raise
-    except urllib.error.HTTPError as exc:
-        if exc.code == 404:
-            raise RepoFetchError(f"{where} was not found (deleted, renamed, private, or a bad branch).") from exc
-        if exc.code in (403, 429):
-            raise RepoFetchError("GitHub rate limit or access denied. Set GITHUB_TOKEN and try again.") from exc
-        raise RepoFetchError(f"GitHub returned HTTP {exc.code} for {where}.") from exc
-    except (urllib.error.URLError, OSError, TimeoutError) as exc:
-        raise RepoFetchError(f"Could not reach GitHub to download {where} ({exc.__class__.__name__}).") from exc
-    return files_from_tarball(b"".join(chunks))
+    last: RepoFetchError | None = None
+    for index, request in enumerate(attempts):
+        try:
+            with _open(request, FETCH_TIMEOUT) as response:
+                chunks, total = [], 0
+                while True:
+                    chunk = response.read(1 << 16)
+                    if not chunk:
+                        break
+                    total += len(chunk)
+                    if total > MAX_DOWNLOAD:
+                        raise RepoFetchError(f"{where} is larger than {MAX_DOWNLOAD // (1024 * 1024)} MB; not scanned.")
+                    chunks.append(chunk)
+            return files_from_tarball(b"".join(chunks))
+        except RepoFetchError:
+            raise
+        except urllib.error.HTTPError as exc:
+            if exc.code == 404:
+                last = RepoFetchError(f"{where} was not found (deleted, renamed, private, or a bad branch).")
+            elif exc.code in (403, 429):
+                last = RepoFetchError("GitHub rate limit or access denied. Try again in a minute.")
+            else:
+                last = RepoFetchError(f"GitHub returned HTTP {exc.code} for {where}.")
+        except (urllib.error.URLError, OSError, TimeoutError) as exc:
+            last = RepoFetchError(f"Could not reach GitHub to download {where} ({exc.__class__.__name__}).")
+        if index == len(attempts) - 1:
+            break
+    raise last or RepoFetchError(f"Could not download {where}.")
 
 
 # --------------------------------------------------------------------------- helpers
