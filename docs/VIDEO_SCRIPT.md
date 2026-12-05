@@ -31,8 +31,8 @@ Target length: about 3 minutes 55 seconds. Deck is `demo/index.html` (open it in
 | Time | On screen | Presenter says |
 |---|---|---|
 | 1:50 | Type: `@bluedesk-lead Run a full security audit of Apurvashelar/kyuto-prod. I am authorized to test this target` | Now the whole team, from one sentence. |
-| 1:55 | Six messages arrive over about 20 seconds. Pause briefly on each: Vuln (chalk 5.6.1, debug 4.4.2), Threat Intel (OSV), OffSec (grade D), Patch (pull request link), Review (4/4, Tribunal upheld), executive summary. | Vuln finds the hijacked chalk and debug versions from the September npm takeover. Threat Intel confirms them on OSV. OffSec grades the live site a D. Patch opens a pull request, Review checks the real diff, and the Tribunal upholds it. Lead closes with an executive summary. |
-| 2:20 | Click the pull request link. GitHub PR page: version pins, advisory links, aftercare checklist, Review's comment. | And here's the fix on GitHub, with exact pins, advisory links and the review. About twenty seconds, start to finish. |
+| 1:55 | One report arrives after about 20 seconds: the "high risk" headline, one line per agent (Vuln, Threat Intel, OffSec grade D, Patch, Review), the numbered "Do this now" list and the Judge's ruling. Scroll slowly. | One report. Vuln finds the hijacked chalk and debug versions. Threat Intel confirms them. OffSec grades the live site a D. Patch opens the fix, Review runs 46 security checks on it, and three sub-agents debate the verdicts. Then it tells you exactly what to do. |
+| 2:20 | Click "open pull request 1". GitHub PR page: version pins, advisory links, aftercare checklist, Review's comment. | And here's the fix on GitHub. About twenty seconds, start to finish. |
 
 ### Scene C: the finance team's phishing email (2:36 to 2:56)
 
@@ -45,7 +45,7 @@ Target length: about 3 minutes 55 seconds. Deck is `demo/index.html` (open it in
 
 | Time | On screen | Presenter says |
 |---|---|---|
-| 2:56 | Buyer terminal. Run `PYTHONPATH=. python3 scripts/pay_service.py`. Log shows `RequestPayment: service=... amount=... recipient=...`, then `CommitPayment: <tx hash>`, then a `ChatMessage:` from Lead saying the payment is verified and the scan is dispatched. | Now a paid pentest. Lead asks for 0.1 FET. The buyer pays on the Dorado testnet and sends the transaction hash. Lead checks it on the ledger and dispatches the job. |
+| 2:56 | ASI:One: send `@bluedesk-lead deep scan kyuto-prod.onrender.com I am authorized to test this target`; show the payment invoice reply. Then the buyer terminal: run `PYTHONPATH=. .venv/bin/python scripts/pay_service.py --message "deep scan kyuto-prod.onrender.com I am authorized to test this target"`. Show `RequestPayment ... 0.1 FET`, `CommitPayment: <tx hash>`, then the dispatch message. | Now a paid pentest. Lead sends an invoice for 0.1 FET. Our buyer agent pays on the Dorado testnet, and Lead checks the transaction on the ledger before dispatching anything. |
 | 3:09 | Worker terminal. Highlight `DeepScanRequest received from ... host ...`, `ARTEX task created ...`, and `ARTEX target gate for task ...` approving our host and denying the others. In the buyer terminal, the `ChatMessage: OffSec Agent: ARTEX task <id> started on <host>. Findings will follow.` line. | On our machine, the OffSec worker gets a typed DeepScanRequest through its mailbox, with no open port. It starts an ARTEX task, and the target gate approves our host and nothing else. |
 | 3:21 | Browser, ARTEX dashboard at `localhost:8787`: the task, its planned tests, ASI:One as the model. | Here's the task in ARTEX, with the tests it planned and ASI:One as its model. |
 | 3:28 | **Edit cut.** Buyer terminal: `ChatMessage: OffSec Agent: ARTEX task <id> ... status ...`, then `final message received`. | The summary comes back. To be straight: a full run needs a funded, stronger model. In our demo window, ARTEX planned its tests and reported no findings. |

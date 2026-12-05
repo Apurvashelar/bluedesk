@@ -29,12 +29,12 @@ Lead takes each request and sends it to the right specialist. For a full audit i
 | Agent | What it does | Modeled on |
 |---|---|---|
 | Lead | Routes requests, runs the full audit and takes payment. | |
-| Vuln | Reads a GitHub repository without cloning it. Finds malware, job-interview lures, leaked secrets and malicious npm versions, which it checks against OSV. | GuardDog, Socket.dev, BeaverTail YARA, gitleaks |
-| Phish | Checks SPF, DKIM and DMARC, spoofed senders, lookalike domains, links, attachments and pressure language. Scores each email from 0 to 100 and maps it to MITRE T1566. | eml_analyzer, Sublime rules |
-| Threat Intel | Looks up a URL, domain, IP, file hash or package version in VirusTotal, Google Safe Browsing, AbuseIPDB, AlienVault OTX, URLhaus, ThreatFox, MalwareBazaar, urlscan.io, OSV and RDAP at the same time. | IntelOwl, Cortex, msticpy |
-| OffSec | Grades a live site from A to F with a passive check, only with the owner's consent. The paid tier runs an ARTEX autonomous pentest. | OWASP ZAP baseline, Mozilla Observatory, testssl, nuclei |
-| Patch | Opens a pull request with exact version pins, advisory links and an aftercare checklist. | Dependabot, Renovate, OSV-Scanner |
-| Review | Reads the real diff of a pull request and posts its review on GitHub. | danger.js, reviewdog |
+| Vuln | Reads a GitHub repository without cloning it. Finds malware and job-interview lures, leaked secrets using all 221 gitleaks rules, 13 GuardDog npm heuristics, and malicious npm versions checked against OSV. | gitleaks, GuardDog, BeaverTail YARA, OSV.dev |
+| Phish | Runs about 65 detections on a reported email, including 21 Sublime Security rules for payment fraud, callback phishing and HTML smuggling. Classifies the attack with MITRE ATT&CK and gives steps for that attack type. | Sublime Security rules, eml_analyzer |
+| Threat Intel | Looks up an IP, domain, URL, hash, package or CVE in 13 sources, including VirusTotal, AbuseIPDB, OTX, abuse.ch, OSV, NVD, FIRST EPSS and the CISA list of exploited vulnerabilities. Triages a whole pasted alert into one table. | IntelOwl, Cortex, OpenCTI, MISP |
+| OffSec | With the owner's consent, reviews a live site and its mail domain: headers, TLS, exposed files, SPF and DMARC, graded A to F. The paid tier runs an ARTEX autonomous pentest. | OWASP ZAP baseline, Mozilla Observatory, nuclei |
+| Patch | Chooses the safest version from the npm registry and OSV, plans lockfile changes, and opens a pull request with advisory links and an incident checklist. | Renovate, Dependabot, OSV-Scanner |
+| Review | Runs 46 security checks on the lines a pull request adds, covering code flaws, secrets and CI risks, and posts its review on GitHub. | Semgrep ideas, OpenSSF Scorecard, gitleaks, danger.js |
 
 ## How BlueDesk uses Fetch.ai
 
@@ -80,8 +80,8 @@ All of this ran against the hosted agents through Agentverse on December 5, 2026
     - Threat Intel confirmed both versions on OSV.
     - OffSec checked the live site with consent and graded it D. The site had no HSTS and no CSP, and CORS allowed any origin.
     - Patch opened [pull request 1](https://github.com/Apurvashelar/kyuto-prod/pull/1).
-    - Review read the diff, posted a 4 of 4 checklist on the pull request, and the Tribunal upheld it.
-    - Lead closed the run with an executive summary.
+    - Review ran 46 security checks on the diff, posted its review on the pull request, and the Tribunal upheld it.
+    - Lead sent one report with a headline, one line per agent and a numbered list of actions.
 - A second job-interview lure. NVISO Labs named [TommyMinion/DeFi-Market](https://github.com/TommyMinion/DeFi-Market) on November 13, 2025. Vuln returned MALICIOUS, 100 out of 100. One `.env` value decodes to the jsonkeeper.com/b/6OCFY stager, and `server/controllers/productController.js:132` loads remote code through `Function.constructor`.
 - Phishing. A Microsoft 365 password-expiry email scored 100 because of a lookalike domain, a DMARC failure, a mismatched Reply-To, deceptive link text and urgent language. A DocuSign email with an HTML attachment also scored 100. A real newsletter scored 0.
 - Paid phishing investigation. It costs 0.005 testnet FET, about half a US cent per email, and completed the full payment flow on Dorado. VirusTotal flagged the main link on 11 of 93 engines, and Google Safe Browsing marked it as social engineering. The lookalike domain paypa1[.]com had 9 VirusTotal detections and 7 OTX pulses.
@@ -101,7 +101,7 @@ Every agent has hard limits in code:
 - Replies defang every indicator, for example paypa1[.]com.
 - Threat Intel names only the sources it actually queried. A source without a key shows as "not configured", never as clean.
 
-273 automated tests cover the routing, the skills, the payment checks and the Agentverse profile limits.
+409 automated tests cover the routing, the skills, the payment checks and the Agentverse profile limits.
 
 ## Business model
 
