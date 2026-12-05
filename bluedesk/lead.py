@@ -513,16 +513,9 @@ async def _on_phish_paid(ctx: Context, sender: str, payload: dict) -> None:
 
 
 def register_paid_services() -> None:
-    from bluedesk.payment import PaidService, register_service
+    from bluedesk.payment import phish_service, register_service
 
-    register_service(
-        PaidService(
-            name="phish_deep_scan",
-            amount_fet=os.environ.get("PHISH_FET_AMOUNT", "0.005"),
-            description="Phish Agent deep email investigation: 0.005 testnet FET (about half a US cent) per email",
-            on_paid=_on_phish_paid,
-        )
-    )
+    register_service(phish_service(_on_phish_paid))
 
 
 async def maybe_request_deep_scan(ctx: Context, sender: str, session: Session) -> None:
