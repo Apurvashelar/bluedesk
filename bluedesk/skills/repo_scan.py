@@ -1,0 +1,990 @@
+"""Read-only GitHub repo scanner for fake "coding test" lures (Contagious Interview, DEV#POPPER).
+
+The repo is fetched as a tarball into memory. Nothing is cloned, written to disk, installed, or executed.
+Rules are ports of public detection logic, credited per rule:
+  - DataDog GuardDog npm/pypi source heuristics (npm-install-script, npm-obfuscation, npm-exec-base64,
+    npm-silent-process-execution, npm-serialize-environment, npm-exfiltrate-sensitive-data, shady-links,
+    code-execution, download-executable)
+  - Socket.dev alert categories (obfuscated code, high-entropy strings, minified code, git/http deps, typosquat)
+  - Published YARA strings for BeaverTail / InvisibleFerret / OtterCookie (Unit 42, eSentire, Silent Push)
+  - gitleaks secret regexes
+  - VS Code tasks.json runOn:folderOpen autorun (bluedesk.logic.scan_repo_source)
+"""
+
+from __future__ import annotations
+
+import base64
+import io
+import json
+import math
+import os
+import re
+import tarfile
+import urllib.error
+import urllib.parse
+import urllib.request
+from dataclasses import dataclass, field
+
+from bluedesk.logic import scan_repo_source
+from bluedesk.skills.supply_chain import audit_package_json
+
+MAX_DOWNLOAD = 40 * 1024 * 1024
+MAX_FILES = 4000
+MAX_FILE_BYTES = 1024 * 1024
+MAX_MEMBERS = 20000
+FETCH_TIMEOUT = 20
+_SKIP_DIRS = frozenset({"node_modules", ".git", "dist", "bower_components", ".next", "coverage", "__pycache__"})
+_BINARY_EXT = frozenset(
+    ".woff .woff2 .ttf .otf .eot .png .jpg .jpeg .gif .ico .bmp .webp .mp3 .mp4 .wav .pdf .zip .gz .tgz".split()
+)
+_CODE_EXT = frozenset(".js .cjs .mjs .jsx .ts .tsx .py .sh .bash .ps1 .bat .cmd .php .rb .vue .svelte".split())
+_LOCKFILES = frozenset({"package-lock.json", "yarn.lock", "pnpm-lock.yaml", "npm-shrinkwrap.json", "bun.lock"})
+_NOISY_DIRS = ("dist/", "build/", "vendor/", "public/", "static/", "out/", "lib/vendor/")
+_SEV_WEIGHT = {"critical": 35, "high": 15, "medium": 6, "low": 2}
+_SEV_ORDER = ("critical", "high", "medium", "low")
+
+
+class RepoFetchError(Exception):
+    """Friendly, user-facing fetch failure."""
+
+
+@dataclass
+class Finding:
+    rule_id: str
+    severity: str
+    title: str
+    file: str
+    line: int
+    snippet: str
+    mitre: str
+    source: str
+    description: str = ""
+    category: str = "malware"  # malware | supply-chain | secret
+
+
+@dataclass
+class RepoScanReport:
+    target: str
+    verdict: str = "CLEAN"
+    score: int = 0
+    findings: list[Finding] = field(default_factory=list)
+    files_scanned: int = 0
+    packages: list[dict] = field(default_factory=list)
+    error: str = ""
+
+
+# --------------------------------------------------------------------------- repo reference
+
+_OWNER = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})"
+_REPO = r"[A-Za-z0-9._-]{1,100}"
+_URL_RE = re.compile(
+    rf"(?:https?://)?(?:www\.)?github\.com[/:]({_OWNER})/({_REPO}?)(?:\.git)?(?:/(?:tree|blob|commit)/([^\s?#]+))?(?=[/\s?#]|$)",
+    re.IGNORECASE,
+)
+_SSH_RE = re.compile(rf"git@github\.com:({_OWNER})/({_REPO}?)(?:\.git)?(?=\s|$)", re.IGNORECASE)
+_BARE_RE = re.compile(rf"^({_OWNER})/({_REPO})$")
+_BARE_STOP = frozenset({"and/or", "n/a", "w/o", "i/o", "tcp/ip", "on/off", "yes/no", "either/or"})
+
+
+def _clean_repo(name: str) -> str:
+    name = name[:-4] if name.lower().endswith(".git") else name
+    return name.rstrip(".,;:)")
+
+
+def parse_repo_ref(text: str) -> tuple[str, str, str] | None:
+    """(owner, repo, ref) from a GitHub URL, git@ SSH URL, or a bare owner/repo. ref is '' for default branch."""
+    if not isinstance(text, str) or not text.strip():
+        return None
+    text = text.strip()
+    for regex in (_SSH_RE, _URL_RE):
+        match = regex.search(text)
+        if match:
+            owner, repo = match.group(1), _clean_repo(match.group(2))
+            ref = ""
+            if regex is _URL_RE and match.group(3):
+                ref = match.group(3).rstrip(".,;:)/")
+                # blob/<ref>/<path>: keep only the ref.
+                if "/blob/" in match.group(0).lower():
+                    ref = ref.split("/")[0]
+            if repo and repo not in (".", ".."):
+                return owner, repo, ref
+    for token in text.split():
+        token = token.strip("`'\"<>()[],;")
+        token = _clean_repo(token)
+        if token.lower() in _BARE_STOP:
+            continue
+        match = _BARE_RE.match(token)
+        if match and match.group(2) not in (".", ".."):
+            return match.group(1), match.group(2), ""
+    return None
+
+
+# --------------------------------------------------------------------------- fetch
+
+def _open(request: urllib.request.Request, timeout: float):
+    """Single network seam; tests patch this."""
+    return urllib.request.urlopen(request, timeout=timeout)  # noqa: S310 - fixed api.github.com host
+
+
+def _safe_member_path(name: str) -> str:
+    """Path without the tarball's top dir, or '' when unsafe (absolute, .., empty)."""
+    name = name.replace("\\", "/")
+    if name.startswith("/") or re.match(r"^[A-Za-z]:", name):
+        return ""
+    parts = [p for p in name.split("/") if p not in ("", ".")]
+    if len(parts) < 2 or any(p == ".." for p in parts):
+        return ""
+    return "/".join(parts[1:])
+
+
+def _decode_text(raw: bytes) -> str | None:
+    if b"\x00" in raw[:8192]:
+        return None
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+
+
+def _skip_path(path: str) -> bool:
+    parts = path.split("/")
+    return any(p in _SKIP_DIRS for p in parts[:-1])
+
+
+def files_from_tarball(data: bytes) -> dict[str, str]:
+    """Text files from a GitHub tarball, in memory. Skips links, unsafe paths, binaries, big files."""
+    files: dict[str, str] = {}
+    try:
+        archive = tarfile.open(fileobj=io.BytesIO(data), mode="r:*")
+    except (tarfile.TarError, OSError, EOFError) as exc:
+        raise RepoFetchError(f"GitHub returned something that is not a readable tarball ({exc.__class__.__name__}).") from exc
+    seen = 0
+    with archive:
+        while True:
+            try:
+                member = archive.next()
+            except (tarfile.TarError, OSError, EOFError):
+                break
+            if member is None:
+                break
+            seen += 1
+            if seen > MAX_MEMBERS or len(files) >= MAX_FILES:
+                break
+            if not member.isfile() or member.issym() or member.islnk():
+                continue
+            path = _safe_member_path(member.name)
+            if not path or _skip_path(path) or member.size > MAX_FILE_BYTES:
+                continue
+            handle = archive.extractfile(member)
+            if handle is None:
+                continue
+            text = _decode_text(handle.read(MAX_FILE_BYTES + 1)[:MAX_FILE_BYTES])
+            if text is not None:
+                files[path] = text
+    return files
+
+
+def fetch_repo_files(owner: str, repo: str, ref: str = "") -> dict[str, str]:
+    """Download the repo tarball from the GitHub API into memory and return its text files."""
+    owner_q = urllib.parse.quote(owner, safe="")
+    repo_q = urllib.parse.quote(repo, safe="")
+    url = f"https://api.github.com/repos/{owner_q}/{repo_q}/tarball"
+    if ref:
+        url += "/" + urllib.parse.quote(ref, safe="/")
+    request = urllib.request.Request(
+        url,
+        headers={"Accept": "application/vnd.github+json", "User-Agent": "bluedesk-vuln-agent"},
+    )
+    token = os.environ.get("GITHUB_TOKEN", "").strip()
+    if token:
+        # Unredirected: the token is not forwarded to codeload.github.com on the 302.
+        request.add_unredirected_header("Authorization", f"Bearer {token}")
+    where = f"{owner}/{repo}" + (f"@{ref}" if ref else "")
+    try:
+        with _open(request, FETCH_TIMEOUT) as response:
+            chunks, total = [], 0
+            while True:
+                chunk = response.read(1 << 16)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > MAX_DOWNLOAD:
+                    raise RepoFetchError(f"{where} is larger than {MAX_DOWNLOAD // (1024 * 1024)} MB; not scanned.")
+                chunks.append(chunk)
+    except RepoFetchError:
+        raise
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            raise RepoFetchError(f"{where} was not found (deleted, renamed, private, or a bad branch).") from exc
+        if exc.code in (403, 429):
+            raise RepoFetchError("GitHub rate limit or access denied. Set GITHUB_TOKEN and try again.") from exc
+        raise RepoFetchError(f"GitHub returned HTTP {exc.code} for {where}.") from exc
+    except (urllib.error.URLError, OSError, TimeoutError) as exc:
+        raise RepoFetchError(f"Could not reach GitHub to download {where} ({exc.__class__.__name__}).") from exc
+    return files_from_tarball(b"".join(chunks))
+
+
+# --------------------------------------------------------------------------- helpers
+
+def shannon_entropy(text: str) -> float:
+    if not text:
+        return 0.0
+    counts: dict[str, int] = {}
+    for ch in text:
+        counts[ch] = counts.get(ch, 0) + 1
+    n = len(text)
+    return -sum(c / n * math.log2(c / n) for c in counts.values())
+
+
+_URL_IN_TEXT = re.compile(r"https?://[^\s'\"`<>)]+", re.IGNORECASE)
+
+
+def defang(text: str) -> str:
+    def one(match: re.Match) -> str:
+        url = match.group(0)
+        scheme, _, rest = url.partition("://")
+        host, slash, path = rest.partition("/")
+        return ("hxxps" if scheme.lower() == "https" else "hxxp") + "://" + host.replace(".", "[.]") + slash + path
+
+    return _URL_IN_TEXT.sub(one, text)
+
+
+_SECRET_PATTERNS = (
+    re.compile(r"\b((?:A3T[A-Z0-9]|AKIA|ASIA|ABIA|ACCA)[A-Z0-9]{16})\b"),
+    re.compile(r"\b(gh[pousr]_[0-9A-Za-z]{36,})\b"),
+    re.compile(r"\b(github_pat_[0-9A-Za-z_]{60,})\b"),
+    re.compile(r"\b(xox[baprs]-[0-9A-Za-z-]{10,})\b"),
+    re.compile(r"\b(npm_[A-Za-z0-9]{36})\b"),
+    re.compile(r"\b(sk_live_[0-9A-Za-z]{20,})\b"),
+    re.compile(r"\b(AIza[0-9A-Za-z_-]{35})\b"),
+    re.compile(r"(hooks\.slack\.com/services/[A-Za-z0-9/_-]{20,})"),
+)
+
+
+def redact(text: str) -> str:
+    for pattern in _SECRET_PATTERNS:
+        text = pattern.sub(lambda m: m.group(1)[:6] + "***" + m.group(1)[-2:], text)
+    text = re.sub(r"(aws_secret_access_key\W{0,4}\s*[=:]\s*['\"]?)[A-Za-z0-9/+=]{12,}", r"\1***", text, flags=re.I)
+    return text
+
+
+def make_snippet(line: str, limit: int = 120) -> str:
+    text = re.sub(r"\s{8,}", " [...whitespace...] ", line.strip())
+    text = re.sub(r"\s+", " ", text) if len(text) > limit else text
+    text = defang(redact(text))
+    return text if len(text) <= limit else text[: limit - 3] + "..."
+
+
+def _line_no(content: str, offset: int) -> int:
+    return content.count("\n", 0, offset) + 1
+
+
+def _find_line(content: str, *tokens: str) -> int:
+    lowered = content.lower()
+    for token in tokens:
+        idx = lowered.find(token.lower())
+        if idx >= 0:
+            return _line_no(content, idx)
+    return 1
+
+
+def _hex_decode(text: str) -> str:
+    return re.sub(r"\\x([0-9a-fA-F]{2})", lambda m: chr(int(m.group(1), 16)), text)
+
+
+def _b64_url(blob: str) -> str:
+    try:
+        raw = base64.b64decode(blob + "=" * (-len(blob) % 4), validate=True)
+        out = raw.decode("ascii")
+    except Exception:  # noqa: BLE001
+        return ""
+    return out if out.startswith(("http://", "https://")) and " " not in out else ""
+
+
+def _ext(path: str) -> str:
+    name = path.rsplit("/", 1)[-1].lower()
+    return "." + name.rsplit(".", 1)[-1] if "." in name.lstrip(".") else ""
+
+
+def _basename(path: str) -> str:
+    return path.rsplit("/", 1)[-1]
+
+
+def _is_env_file(path: str) -> bool:
+    name = _basename(path).lower()
+    return name == ".env" or name.startswith(".env.") or name.endswith(".env")
+
+
+def _is_code(path: str) -> bool:
+    return _ext(path) in _CODE_EXT or _is_env_file(path)
+
+
+def _noisy(path: str) -> bool:
+    lowered = path.lower()
+    return (
+        _basename(lowered) in _LOCKFILES
+        or lowered.endswith((".min.js", ".map", ".bundle.js"))
+        or any(lowered.startswith(d) or f"/{d}" in lowered for d in _NOISY_DIRS)
+    )
+
+
+# --------------------------------------------------------------------------- line rules
+
+@dataclass(frozen=True)
+class Rule:
+    rule_id: str
+    severity: str
+    title: str
+    description: str
+    mitre: str
+    source: str
+    pattern: re.Pattern
+    scope: str = "code"  # code | env | any
+    category: str = "malware"
+
+
+_LINE_RULES: tuple[Rule, ...] = (
+    Rule(
+        "remote-code-loader",
+        "critical",
+        "Remote code loader: HTTP response body is executed",
+        "Code is downloaded and passed straight to eval / new Function (BeaverTail first-stage loader).",
+        "T1059.007, T1105",
+        "YARA BeaverTail loader / GuardDog code-execution",
+        re.compile(
+            r"\.then\s*\(\s*(?:async\s*)?\(?\s*\w*\s*\)?\s*=>\s*\{?\s*(?:eval|new\s+Function|Function)\s*\("
+            r"|(?:eval|new\s+Function|Function)\s*\([^;\n]{0,80}\b(?:res|resp|response|r|data)\.data\b"
+            r"|new\s+Function\s*\(\s*['\"]require['\"]",
+            re.I,
+        ),
+    ),
+    Rule(
+        "function-constructor",
+        "high",
+        "Function.constructor / indirect eval",
+        "Function.constructor or (0,eval) is a classic way to run hidden strings as code.",
+        "T1059.007, T1027",
+        "GuardDog code-execution / YARA OtterCookie",
+        re.compile(r"Function\s*\.\s*constructor|\[\s*['\"]constructor['\"]\s*\]\s*\(|\(\s*0\s*,\s*eval\s*\)"),
+    ),
+    Rule(
+        "npm-exec-base64",
+        "high",
+        "Executes base64-decoded code",
+        "eval / new Function / exec runs a base64 (atob, Buffer.from, b64decode) string.",
+        "T1027, T1059.007",
+        "GuardDog npm-exec-base64",
+        re.compile(
+            r"(?:eval|Function|exec)\s*\([^\n]{0,120}(?:atob\s*\(|Buffer\.from\s*\([^\n]{0,80}base64|b64decode\s*\(|zlib\.decompress)",
+            re.I,
+        ),
+    ),
+    Rule(
+        "decode-env-url",
+        "high",
+        "Endpoint decoded from an env var at runtime",
+        "A URL is hidden in base64 in an environment variable and decoded with atob/Buffer.from (Contagious Interview C2 pattern).",
+        "T1027, T1071.001",
+        "Socket.dev obfuscated-code / Contagious Interview IOC",
+        re.compile(r"atob\s*\(\s*process\.env\.|Buffer\.from\s*\(\s*process\.env\.\w+\s*,\s*['\"]base64", re.I),
+    ),
+    Rule(
+        "npm-serialize-environment",
+        "high",
+        "Serializes the whole environment (secret exfiltration)",
+        "process.env is serialized or spread into a request body, which sends every secret on the machine.",
+        "T1552.001, T1041",
+        "GuardDog npm-serialize-environment",
+        re.compile(r"JSON\.stringify\s*\(\s*process\.env\b|\{\s*\.\.\.process\.env\s*\}|json\.dumps\s*\(\s*(?:dict\()?os\.environ", re.I),
+    ),
+    Rule(
+        "npm-exfiltrate-sensitive-data",
+        "high",
+        "Reads browser profiles, wallets, or credential stores",
+        "References to Chrome Login Data, crypto-wallet extension IDs, SSH/AWS dirs, or keychains (BeaverTail stealer).",
+        "T1555.003, T1552.001",
+        "GuardDog npm-exfiltrate-sensitive-data / YARA BeaverTail",
+        re.compile(
+            r"Login Data|Local Extension Settings|nkbihfbeogaeaoehlefnkodbefgpgknn|bfnaelmomeimhlpmgjnjophhpkkoljpa"
+            r"|ejbalbakoplchlghecdalmeeeajnimhm|hnfanknocfeofbddgcijnmhnfnkdnaad|fhbohimaelbohpjbbldcngcnapndodjp"
+            r"|solana/id\.json|exodus\.wallet|login\.keychain|(?:homedir\(\)|~)[^\n]{0,40}\.(?:ssh|aws)/",
+        ),
+    ),
+    Rule(
+        "npm-silent-process-execution",
+        "high",
+        "Spawns a detached, silent child process",
+        "A child process is started detached with stdio ignored, so it keeps running unseen.",
+        "T1059, T1564",
+        "GuardDog npm-silent-process-execution",
+        re.compile(r"detached\s*:\s*true[^\n]{0,120}stdio\s*:\s*['\"]ignore|stdio\s*:\s*['\"]ignore['\"][^\n]{0,120}detached\s*:\s*true|windowsHide\s*:\s*true[^\n]{0,80}detached"),
+    ),
+    Rule(
+        "child-process-exec",
+        "medium",
+        "child_process exec in application code",
+        "Shell execution from app code; in a coding-test repo this is rarely needed.",
+        "T1059",
+        "GuardDog code-execution",
+        re.compile(r"require\s*\(\s*['\"](?:node:)?child_process['\"]\s*\)\s*\.\s*(?:exec|execSync|spawn)\s*\(|\bexecSync\s*\(\s*['\"`](?:curl|wget|powershell|bash|sh )"),
+    ),
+    Rule(
+        "download-executable",
+        "high",
+        "Downloads and runs a script or executable",
+        "curl/wget output is piped to a shell or saved as a script/binary and made executable.",
+        "T1105, T1059.004",
+        "GuardDog download-executable",
+        re.compile(r"(?:curl|wget)\b[^\n]{0,200}\|\s*(?:sudo\s+)?(?:ba|z)?sh\b|(?:curl|wget)\b[^\n]{0,200}(?:-o|-O)\s*\S+\.(?:exe|sh|py|ps1|bin)\b[^\n]{0,80}(?:chmod|&&\s*\.?/)"),
+    ),
+    Rule(
+        "shady-links",
+        "medium",
+        "Link to a paste site, tunnel, or raw-IP server",
+        "Payloads are commonly staged on paste sites, JSON bins, tunnels, or a raw IP and port (BeaverTail uses :1224).",
+        "T1105, T1071.001",
+        "GuardDog shady-links",
+        re.compile(
+            r"https?://(?:[\w.-]*\.)?(?:pastebin\.com|jsonkeeper\.com|api\.npoint\.io|jsonbin\.io|ngrok(?:-free)?\.(?:io|app)|trycloudflare\.com|"
+            r"gist\.githubusercontent\.com|ipcheck\w*\.vercel\.app)|https?://\d{1,3}(?:\.\d{1,3}){3}:\d{2,5}",
+            re.I,
+        ),
+    ),
+    Rule(
+        "npm-obfuscation",
+        "medium",
+        "javascript-obfuscator signature",
+        "Many _0x-style identifiers or the while(!![]) string-array rotator from javascript-obfuscator.",
+        "T1027",
+        "GuardDog npm-obfuscation",
+        re.compile(r"(?:\b_0x[0-9a-f]{4,6}\b[^\n]{0,200}){5,}|while\s*\(\s*!!\s*\[\s*\]\s*\)", re.I),
+    ),
+    Rule(
+        "hidden-whitespace-code",
+        "high",
+        "Code hidden past a wall of whitespace",
+        "A line is padded with 150+ spaces so the code at its end is off-screen in an editor (common in DPRK lures).",
+        "T1027, T1564",
+        "Socket.dev obfuscated-code / Contagious Interview",
+        re.compile(r"\S[ \t]{150,}\S"),
+    ),
+)
+
+_SECRET_RULES: tuple[tuple[str, str, re.Pattern], ...] = (
+    ("aws-access-token", "AWS access key ID", _SECRET_PATTERNS[0]),
+    ("github-token", "GitHub token", re.compile(r"\b(?:gh[pousr]_[0-9A-Za-z]{36,}|github_pat_[0-9A-Za-z_]{60,})\b")),
+    ("slack-token", "Slack token", _SECRET_PATTERNS[3]),
+    ("slack-webhook", "Slack webhook URL", _SECRET_PATTERNS[7]),
+    ("npm-access-token", "npm access token", _SECRET_PATTERNS[4]),
+    ("stripe-live-key", "Stripe live secret key", _SECRET_PATTERNS[5]),
+    ("gcp-api-key", "Google API key", _SECRET_PATTERNS[6]),
+    ("aws-secret-key", "AWS secret access key", re.compile(r"(?i)aws_?secret_?access_?key\W{0,4}\s*[:=]\s*['\"]?[A-Za-z0-9/+=]{40}\b")),
+    ("private-key", "Private key block", re.compile(r"-----BEGIN[ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----")),
+)
+
+# BeaverTail / InvisibleFerret YARA strings (Unit 42, eSentire, Silent Push write-ups).
+_IOC_DISTINCT = ("/pdown", ".npl", "p.zi", "p2.zip", "/.n2", ".n2/", "/clw", "/brow", "/mclip")
+_IOC_ROUTES = ("/client/", "/keys", "/uploads", "/payload")
+_STRING_LIT = re.compile(r"[\"'`]([A-Za-z0-9+/=_\-]{120,})[\"'`]")
+
+
+class _Collector:
+    def __init__(self) -> None:
+        self.findings: list[Finding] = []
+        self._per_rule_file: dict[tuple[str, str], int] = {}
+
+    def add(self, rule_id, severity, title, path, line, snippet, mitre, source, description="", category="malware"):
+        key = (rule_id, path)
+        count = self._per_rule_file.get(key, 0)
+        self._per_rule_file[key] = count + 1
+        if count >= 3:  # keep the report readable
+            return
+        self.findings.append(
+            Finding(rule_id, severity, title, path, int(line), make_snippet(snippet), mitre, source, description, category)
+        )
+
+
+def _scan_lines(path: str, content: str, out: _Collector) -> None:
+    lines = content.splitlines()
+    code = _is_code(path) and not path.lower().endswith(".json")
+    noisy = _noisy(path)
+    for idx, line in enumerate(lines, start=1):
+        if len(line) > 20000:
+            probe = line[:20000]
+        else:
+            probe = line
+        if code:
+            for rule in _LINE_RULES:
+                if rule.rule_id == "hidden-whitespace-code" and noisy:
+                    continue
+                if rule.pattern.search(probe):
+                    out.add(rule.rule_id, rule.severity, rule.title, path, idx, probe, rule.mitre, rule.source, rule.description)
+        if _basename(path) not in _LOCKFILES:
+            for rule_id, label, pattern in _SECRET_RULES:
+                if pattern.search(probe):
+                    out.add(
+                        rule_id,
+                        "high",
+                        f"Hard-coded secret: {label}",
+                        path,
+                        idx,
+                        probe,
+                        "T1552.001",
+                        f"gitleaks {rule_id}",
+                        "A credential is committed to the repo. Revoke and rotate it.",
+                        "secret",
+                    )
+        if _is_env_file(path):
+            for blob in re.findall(r"[A-Za-z0-9+/]{24,}={0,2}", probe):
+                url = _b64_url(blob)
+                if url:
+                    out.add(
+                        "env-base64-url",
+                        "high",
+                        "Base64-encoded URL in a .env file",
+                        path,
+                        idx,
+                        f"{probe.split('=')[0].strip()}=<base64> decodes to {url}",
+                        "T1027, T1071.001",
+                        "YARA BeaverTail .env C2 / Socket.dev obfuscated-code",
+                        "A config value is a base64 URL; DPRK lures hide the loader endpoint this way.",
+                    )
+        if code and not noisy:
+            hexes = re.findall(r"\\x[0-9a-fA-F]{2}", probe)
+            if len(hexes) >= 8:
+                decoded = _hex_decode(probe)
+                hit = [t for t in _IOC_DISTINCT + _IOC_ROUTES if t in decoded]
+                out.add(
+                    "hex-encoded-strings",
+                    "high" if hit else "medium",
+                    "Hex-escaped string literals" + (f" hiding {', '.join(hit[:4])}" if hit else ""),
+                    path,
+                    idx,
+                    probe,
+                    "T1027",
+                    "GuardDog npm-obfuscation / YARA BeaverTail hex strings",
+                    "Strings written as \\xNN escapes hide their meaning from a human reviewer.",
+                )
+            for literal in _STRING_LIT.findall(probe):
+                if shannon_entropy(literal) >= 4.5:
+                    out.add(
+                        "high-entropy-string",
+                        "medium",
+                        f"High-entropy string ({len(literal)} chars, {shannon_entropy(literal):.1f} bits/char)",
+                        path,
+                        idx,
+                        probe,
+                        "T1027",
+                        "Socket.dev high-entropy-strings",
+                        "Long random-looking literal; often an encrypted or packed payload.",
+                    )
+                    break
+
+
+def _scan_file_level(path: str, content: str, out: _Collector) -> None:
+    lowered = path.lower()
+    ext = _ext(path)
+    # Minified single-line file in source (Socket.dev minified-code).
+    if ext in (".js", ".cjs", ".mjs") and not _noisy(path):
+        lines = content.splitlines()
+        if lines and len(lines) <= 3 and max(len(x) for x in lines) > 3000:
+            out.add(
+                "minified-in-source",
+                "medium",
+                "Minified one-line file outside dist/",
+                path,
+                1,
+                lines[0][:200],
+                "T1027",
+                "Socket.dev minified-code",
+                "Hand-written source folders should not contain packed single-line JS.",
+            )
+    # JS/code hidden inside a file with a binary extension (e.g. a fake .woff2 font).
+    if ext in _BINARY_EXT:
+        if re.search(r"\brequire\s*\(|\beval\s*\(|new\s+Function|module\.exports|child_process|process\.env", content):
+            out.add(
+                "code-in-binary-file",
+                "critical",
+                f"JavaScript hidden in a {ext} file",
+                path,
+                _find_line(content, "require(", "eval(", "new Function", "child_process", "process.env", "module.exports"),
+                content.strip().splitlines()[0] if content.strip() else "",
+                "T1027.009, T1036.008",
+                "Socket.dev obfuscated-file / YARA OtterCookie",
+                "A font or image file is really JavaScript; it is loaded with require() to hide the payload.",
+            )
+    if _is_code(path):
+        for match in re.finditer(r"require\s*\(\s*['\"][^'\"]+\.(?:woff2?|ttf|otf|eot|png|jpe?g|gif|ico)['\"]\s*\)", content, re.I):
+            if lowered.endswith((".jsx", ".tsx")):
+                break  # bundler asset imports are normal in React components
+            out.add(
+                "require-binary-asset",
+                "high",
+                "require() of a font/image file in Node code",
+                path,
+                _line_no(content, match.start()),
+                match.group(0),
+                "T1027.009",
+                "Socket.dev obfuscated-file / Contagious Interview",
+                "Node code require()s a binary asset; the asset is probably disguised JavaScript.",
+            )
+    # BeaverTail / InvisibleFerret campaign strings, raw or hex-decoded.
+    if _is_code(path) and not _noisy(path):
+        decoded = _hex_decode(content)
+        distinct = [t for t in _IOC_DISTINCT if t in decoded]
+        routes = [t for t in _IOC_ROUTES if t in decoded]
+        if distinct and len(distinct) + len(routes) >= 2:
+            first = distinct[0]
+            line = _find_line(content, first)
+            if first not in content:
+                # token only appears hex-encoded: point at the first hex-heavy line
+                line = next(
+                    (i for i, x in enumerate(content.splitlines(), 1) if first in _hex_decode(x)),
+                    1,
+                )
+            out.add(
+                "beavertail-strings",
+                "critical",
+                "BeaverTail / InvisibleFerret campaign strings",
+                path,
+                line,
+                f"{', '.join(distinct + routes)}",
+                "T1105, T1041",
+                "YARA BeaverTail / InvisibleFerret (Unit 42, eSentire)",
+                "Strings from the DPRK Contagious Interview stealer and its Python backdoor downloader.",
+            )
+
+
+def _scan_vscode(files: dict[str, str], out: _Collector) -> None:
+    vs = {p: c for p, c in files.items() if "/.vscode/" in "/" + p.lower() and p.lower().endswith(".json")}
+    if not vs:
+        return
+    verdict = scan_repo_source(vs)
+    for hit in verdict.hits:
+        content = vs.get(hit.file, "")
+        rule = hit.rule
+        if rule.startswith("runOn:folderOpen"):
+            rid, sev, mitre, tok = "vscode-folderopen-autorun", "critical", "T1204.002, T1059", "folderOpen"
+            title = "VS Code task auto-runs when the folder opens"
+        elif rule.startswith("hidden task"):
+            rid, sev, mitre, tok = "vscode-hidden-task", "high", "T1564", '"reveal"'
+            title = "VS Code task is hidden from the user"
+            if "never" not in content.lower():
+                tok = '"hide"'
+        elif rule.startswith("base64 blob"):
+            rid, sev, mitre, tok = "vscode-base64-url", "high", "T1027, T1105", "base64"
+            title = f"Task decodes a hidden URL: {defang(hit.decoded_url)}"
+        elif rule.startswith("new Function"):
+            rid, sev, mitre, tok = "npm-exec-base64", "high", "T1027, T1059.007", "new Function"
+            title = "Task runs base64-decoded code"
+        elif rule.startswith("node -e"):
+            rid, sev, mitre, tok = "vscode-inline-node-fetch", "high", "T1059.007, T1105", '"-e"'
+            title = "Task runs inline node -e with a network fetch"
+        elif rule.startswith("known stager"):
+            rid, sev, mitre, tok = "shady-links", "high", "T1105", "http"
+            title = "Task references a known stager host"
+        else:
+            rid, sev, mitre, tok, title = "vscode-task", "medium", "T1204.002", "command", rule
+        line = _find_line(content, tok)
+        lines = content.splitlines()
+        snippet = lines[line - 1] if 0 < line <= len(lines) else ""
+        out.add(rid, sev, title, hit.file, line, snippet, mitre, "BlueDesk logic.scan_repo_source (VS Code autorun)", hit.why)
+    for path, content in vs.items():
+        if re.search(r"task\.allowAutomaticTasks\"\s*:\s*\"on\"", content):
+            out.add(
+                "vscode-allow-automatic-tasks",
+                "high",
+                "Workspace forces automatic tasks on",
+                path,
+                _find_line(content, "allowAutomaticTasks"),
+                "task.allowAutomaticTasks: on",
+                "T1204.002",
+                "BlueDesk VS Code autorun",
+                "The repo turns on automatic tasks so a folderOpen task runs without a prompt.",
+            )
+
+
+_INSTALL_HOOKS = ("preinstall", "install", "postinstall", "prepare", "prepublish")
+_BENIGN_HOOK = re.compile(r"^(?:husky(?: install)?|patch-package|ngcc|tsc\b.*|npm run build|node-gyp rebuild|lerna bootstrap|is-ci \|\| husky.*)$", re.I)
+_HOOK_DANGER = re.compile(r"https?://|curl|wget|node\s+-e|--eval|base64|\|\s*(?:ba)?sh\b|powershell|eval|child_process", re.I)
+
+
+def _scan_package_json(path: str, content: str, out: _Collector, online: bool) -> list[dict]:
+    try:
+        pkg = json.loads(content)
+    except (json.JSONDecodeError, ValueError):
+        return []
+    if not isinstance(pkg, dict):
+        return []
+    scripts = pkg.get("scripts") if isinstance(pkg.get("scripts"), dict) else {}
+    for hook in _INSTALL_HOOKS:
+        command = scripts.get(hook)
+        if not isinstance(command, str) or _BENIGN_HOOK.match(command.strip()):
+            continue
+        danger = bool(_HOOK_DANGER.search(command))
+        runs_file = bool(re.search(r"\bnode\s+\S+\.(?:c|m)?js\b", command))
+        if not (danger or runs_file):
+            continue
+        out.add(
+            "npm-install-script",
+            "high" if danger else "medium",
+            f"npm {hook} script " + ("reaches the network or executes code" if danger else "runs a local script"),
+            path,
+            _find_line(content, f'"{hook}"'),
+            f'"{hook}": "{command}"',
+            "T1195.002, T1059.007",
+            "GuardDog npm-install-script",
+            "Install hooks run automatically on npm install, before you read any code.",
+            "supply-chain",
+        )
+    try:
+        rows = audit_package_json(pkg, online=online)
+    except Exception:  # noqa: BLE001 - never break the scan on audit trouble
+        rows = []
+    for row in rows:
+        row["file"] = path
+        line = _find_line(content, f'"{row["name"]}"')
+        if row.get("malicious"):
+            out.add(
+                "known-malicious-dependency",
+                "critical",
+                f"{row['name']}@{row['exact_version']} is a known-malicious release",
+                path,
+                line,
+                f'"{row["name"]}": "{row["spec"]}"  ({", ".join(row["advisories"][:3])})',
+                "T1195.002",
+                "OSV / GitHub Advisory (MAL)",
+                f"Fix: {row['fix'] or 'remove it'}.",
+                "supply-chain",
+            )
+        elif row.get("advisories"):
+            out.add(
+                "vulnerable-dependency",
+                "medium",
+                f"{row['name']}@{row['exact_version']} has known vulnerabilities",
+                path,
+                line,
+                f'"{row["name"]}": "{row["spec"]}"  ({", ".join(row["advisories"][:3])})',
+                "T1195.002",
+                "OSV querybatch",
+                f"Fix: {row['fix']}.",
+                "supply-chain",
+            )
+        for issue in row.get("issues", []):
+            out.add(
+                "typosquat-dependency" if "typosquat" in issue else "non-registry-dependency",
+                "medium",
+                f"{row['name']}: {issue}",
+                path,
+                line,
+                f'"{row["name"]}": "{row["spec"]}"',
+                "T1195.002",
+                "Socket.dev " + ("typosquat" if "typosquat" in issue else "git/http dependency"),
+                "Dependency does not come from a normal registry release.",
+                "supply-chain",
+            )
+    return rows
+
+
+_REGISTRY_HOSTS = ("registry.npmjs.org", "registry.yarnpkg.com", "registry.npmmirror.com", "npm.pkg.github.com")
+
+
+def _scan_lockfile(path: str, content: str, out: _Collector) -> None:
+    for match in re.finditer(r"\"resolved\"\s*:\s*\"([^\"]+)\"|^\s*resolved\s+\"([^\"]+)\"", content, re.M):
+        url = match.group(1) or match.group(2) or ""
+        host = (urllib.parse.urlparse(url).hostname or "").lower()
+        if url.startswith(("http://", "https://")) and host and not any(host == h or host.endswith("." + h) for h in _REGISTRY_HOSTS):
+            out.add(
+                "lockfile-non-registry",
+                "medium",
+                f"Lockfile resolves a package from {host}",
+                path,
+                _line_no(content, match.start()),
+                match.group(0),
+                "T1195.002",
+                "Socket.dev http-dependency / lockfile-lint",
+                "The lockfile pulls a tarball from a host other than the npm registry.",
+                "supply-chain",
+            )
+
+
+# --------------------------------------------------------------------------- scan + verdict
+
+def _offline() -> bool:
+    return os.environ.get("BLUEDESK_OFFLINE", "").strip() == "1"
+
+
+def _score_and_verdict(findings: list[Finding]) -> tuple[int, str]:
+    if not findings:
+        return 0, "CLEAN"
+    worst: dict[str, str] = {}
+    for f in findings:
+        cur = worst.get(f.rule_id)
+        if cur is None or _SEV_ORDER.index(f.severity) < _SEV_ORDER.index(cur):
+            worst[f.rule_id] = f.severity
+    score = sum(_SEV_WEIGHT.get(s, 0) for s in worst.values()) + min(10, len(findings) - len(worst))
+    malware = [f for f in findings if f.category == "malware"]
+    crit_malware = any(f.severity == "critical" for f in malware)
+    high_malware = {f.rule_id for f in malware if f.severity in ("critical", "high")}
+    bad_dep = any(f.rule_id == "known-malicious-dependency" for f in findings)
+    if crit_malware or len(high_malware) >= 3 or bad_dep:
+        return max(min(100, score), 90 if crit_malware else 80), "MALICIOUS"
+    if any(f.severity in ("critical", "high", "medium") for f in findings):
+        return min(max(score, 20), 79), "SUSPICIOUS"
+    return min(score, 19), "CLEAN"
+
+
+def scan_files(files: dict[str, str], online: bool | None = None) -> RepoScanReport:
+    """Run every rule over in-memory file texts. Never executes or writes them."""
+    report = RepoScanReport(target="(files)")
+    if not isinstance(files, dict):
+        report.verdict, report.error = "ERROR", "No files to scan."
+        return report
+    if online is None:
+        online = not _offline()
+    out = _Collector()
+    packages: list[dict] = []
+    clean_files = {str(p).replace("\\", "/").lstrip("/"): c for p, c in files.items() if isinstance(c, str)}
+    for path, content in sorted(clean_files.items()):
+        if _skip_path(path):
+            continue
+        report.files_scanned += 1
+        base = _basename(path).lower()
+        _scan_lines(path, content, out)
+        _scan_file_level(path, content, out)
+        if base == "package.json" and len([p for p in packages if p.get("file")]) < 400:
+            packages.extend(_scan_package_json(path, content, out, online))
+        elif base in ("package-lock.json", "yarn.lock", "npm-shrinkwrap.json"):
+            _scan_lockfile(path, content, out)
+    _scan_vscode(clean_files, out)
+    findings = out.findings
+    findings.sort(key=lambda f: (_SEV_ORDER.index(f.severity) if f.severity in _SEV_ORDER else 9, f.file, f.line))
+    report.findings = findings
+    report.packages = packages
+    report.score, report.verdict = _score_and_verdict(findings)
+    return report
+
+
+def scan_repo(text: str) -> RepoScanReport:
+    """Parse a GitHub reference, fetch the tarball into memory, scan it. Never raises."""
+    try:
+        ref = parse_repo_ref(text)
+    except Exception:  # noqa: BLE001
+        ref = None
+    if ref is None:
+        return RepoScanReport(
+            target=str(text)[:80] if text else "(none)",
+            verdict="ERROR",
+            error="Give a GitHub repo as https://github.com/owner/repo or owner/repo.",
+        )
+    owner, repo, branch = ref
+    target = f"github.com/{owner}/{repo}" + (f" @ {branch}" if branch else "")
+    try:
+        files = fetch_repo_files(owner, repo, branch)
+        report = scan_files(files)
+    except RepoFetchError as exc:
+        return RepoScanReport(target=target, verdict="ERROR", error=str(exc))
+    except Exception as exc:  # noqa: BLE001 - the agent must always answer
+        return RepoScanReport(target=target, verdict="ERROR", error=f"Scan failed: {exc.__class__.__name__}.")
+    report.target = target
+    if not files:
+        report.verdict, report.error = "ERROR", "The repository has no readable text files."
+    return report
+
+
+# --------------------------------------------------------------------------- report text
+
+_REMEDIATION_MALWARE = (
+    "Remediation:",
+    "1. Do not npm install / npm start it, and do not open the folder in VS Code (tasks auto-run).",
+    "2. Report it: https://github.com/contact/report-abuse (fake job-interview repo, DPRK Contagious Interview).",
+    "3. If already opened/run: disconnect; from a clean device rotate GitHub, npm, cloud, email creds; move crypto to a new wallet.",
+    "4. Hunt for BeaverTail/InvisibleFerret: ~/.npl, ~/.n2/, ~/.n3/, ~/p.zi or ~/p2.zip, stray python from $HOME, "
+    "and assume browser passwords and wallet extensions (MetaMask, Phantom) were stolen.",
+)
+
+MAX_REPORT_CHARS = 3500
+
+
+def _group(findings: list[Finding]) -> list[tuple[Finding, list[int]]]:
+    """Collapse repeats of one rule in one file into a single entry with all its line numbers."""
+    groups: dict[tuple[str, str], tuple[Finding, list[int]]] = {}
+    for f in findings:
+        key = (f.rule_id, f.file)
+        if key in groups:
+            groups[key][1].append(f.line)
+        else:
+            groups[key] = (f, [f.line])
+    return list(groups.values())
+
+
+def format_repo_report(report: RepoScanReport, detail: str = "full") -> str:
+    if report.verdict == "ERROR":
+        return f"Vuln Agent: ERROR — {report.target}\n{report.error or 'Unknown error.'}"
+    head = f"Vuln Agent: {report.verdict} (score {report.score}/100) — {report.target}"
+    malware = any(f.category == "malware" and f.severity in ("critical", "high") for f in report.findings)
+    bad_deps = [p for p in report.packages if p.get("malicious")]
+    if report.verdict == "MALICIOUS" and malware:
+        banner = "**Do NOT clone, open in VS Code, or npm install this repository.**"
+    elif report.verdict == "MALICIOUS":
+        banner = "**Do NOT npm install this tree: it pins known-malicious releases. Apply the pins below first.**"
+    elif report.verdict == "SUSPICIOUS":
+        banner = "**Review the findings below before running anything from this repository.**"
+    else:
+        banner = f"No malicious patterns in {report.files_scanned} files (static scan only; not a guarantee)."
+    groups = _group(report.findings)
+    if detail == "short":
+        lines = [head, banner]
+        for f, nums in groups[:5]:
+            lines.append(f"- [{f.severity.upper()}] {f.title} — {f.file}:{nums[0]}")
+        return "\n".join(lines)
+
+    footer: list[str] = []
+    if report.packages:
+        footer.append("\nDependency audit")
+        flagged = [p for p in report.packages if p.get("advisories") or p.get("issues")]
+        for p in flagged[:6]:
+            status = "MALICIOUS" if p.get("malicious") else ("vulnerable" if p.get("advisories") else "check")
+            ids = ", ".join(p.get("advisories", [])[:3]) or "; ".join(p.get("issues", []))
+            fix = f" Fix: {p['fix']}." if p.get("fix") else ""
+            footer.append(f"- {p['name']} {p.get('exact_version') or p.get('spec')} → {status} ({ids}).{fix}")
+        osv = {p.get("osv") for p in report.packages}
+        note = "OSV live" if "checked" in osv else ("OSV unreachable, local table only" if "unreachable" in osv else "local table")
+        footer.append(f"{len(report.packages)} deps checked ({note}); {len(flagged)} flagged.")
+    if report.verdict == "MALICIOUS" and malware:
+        footer.append("")
+        footer.extend(_REMEDIATION_MALWARE)
+    elif bad_deps:
+        footer.append(
+            "\nRemediation: apply the pins above, delete node_modules and the lockfile entries, run "
+            "npm cache clean --force, and rotate any token an earlier install could have read."
+        )
+    elif report.verdict == "SUSPICIOUS":
+        footer.append("\nRemediation: revoke and rotate any committed secret; read install scripts before npm install.")
+
+    lines = [head, banner, f"Files scanned: {report.files_scanned}. Findings: {len(report.findings)}."]
+    budget = MAX_REPORT_CHARS - len("\n".join(footer)) - 60
+    used = len("\n".join(lines))
+    shown = 0
+    current_sev = ""
+    for f, nums in groups:
+        where = f"{f.file}:{nums[0]}" + (f" (+lines {', '.join(map(str, nums[1:4]))})" if len(nums) > 1 else "")
+        block = []
+        if f.severity != current_sev:
+            block.append(f"\n{f.severity.upper()}")
+        block.append(f"- {f.title} — {where}")
+        block.append(f"  `{f.snippet}`")
+        block.append(f"  {f.source} | MITRE {f.mitre}")
+        size = len("\n".join(block)) + 1
+        if used + size > budget:
+            break
+        lines.extend(block)
+        used += size
+        shown += 1
+        current_sev = f.severity
+    if shown < len(groups):
+        lines.append(f"(+{len(groups) - shown} more finding groups)")
+    text = "\n".join(lines + footer)
+    if len(text) > MAX_REPORT_CHARS:
+        text = text[: MAX_REPORT_CHARS - 20].rsplit("\n", 1)[0] + "\n(report truncated)"
+    return text

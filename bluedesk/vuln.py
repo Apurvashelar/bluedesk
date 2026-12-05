@@ -1,8 +1,10 @@
-"""Vuln Agent: npm identity check. OSV facts only. Never installs the tree."""
+"""Vuln Agent: npm identity check and read-only GitHub repo scan. Never installs, clones, or runs code."""
 
 from __future__ import annotations
 
 from bluedesk.logic import Pin, RepoVerdict, classify_packages, scan_repo_source, supply_report
+from bluedesk.skills.repo_scan import format_repo_report
+from bluedesk.skills.repo_scan import scan_repo as _scan_repo
 
 NAME = "Vuln Agent"
 
@@ -31,3 +33,10 @@ class Vuln:
             lines.append(hit.why)
         lines.append(result.remediation)
         return "\n".join(lines)
+
+    def scan_repo(self, text: str, detail: str = "full") -> str:
+        """Fetch a GitHub repo tarball into memory and scan it. Never raises."""
+        try:
+            return format_repo_report(_scan_repo(text), detail)
+        except Exception as exc:  # noqa: BLE001 - the agent must always answer
+            return f"{self.name}: ERROR — {exc.__class__.__name__} while scanning."
